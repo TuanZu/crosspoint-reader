@@ -25,6 +25,11 @@
 #include <string>
 
 #include "CrossPointSettings.h"
+#include "RecentBooksStore.h"
+#include "custom/x4pro_runtime.h"
+#include <cmath>
+#include <cstdio>
+#include <ctime>
 #include "CrossPointState.h"
 #include "activities/reader/ReaderUtils.h"
 #include "components/UITheme.h"
@@ -730,6 +735,108 @@ void releaseSdFontCachesForDecode(const GfxRenderer& renderer) {
   }
 }
 
+
+// Scans /.crosspoint/*/ for cached book cover BMPs (cover*.bmp) and picks one at random
+// using a two-pass scan (minimal RAM). Matches full-size covers before falling back to thumbs.
+bool isBookCoverBmpName(const char* name, const bool allowThumb) {
+  if (!name || name[0] == '\0' || name[0] == '.') return false;
+  if (!FsHelpers::hasBmpExtension(name)) return false;
+  // Match case-insensitively: "cover" (e.g., cover.bmp, cover_crop.bmp) or optional "thumb"
+  auto startsWithCI = [](const char* s, const char* prefix) {
+    while (*prefix) {
+      char a = *s++;
+      char b = *prefix++;
+      if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+      if (a != b) return false;
+    }
+    return true;
+  };
+  if (startsWithCI(name, "cover")) return true;
+  if (allowThumb && startsWithCI(name, "thumb")) return true;
+  return false;
+}
+
+bool selectRandomCachedBookCover(std::string& selectedPath, const bool allowThumb) {
+  selectedPath.clear();
+  auto subName = makeUniqueNoThrow<char[]>(MAX_SLEEP_FILE_NAME_LEN);
+  auto fileName = makeUniqueNoThrow<char[]>(MAX_SLEEP_FILE_NAME_LEN);
+  if (!subName || !fileName) {
+    LOG_ERR("SLP", "OOM: random book cover scan buffers");
+    return false;
+  }
+
+  constexpr char CACHE_ROOT[] = "/.crosspoint";
+  constexpr uint16_t MAX_SCAN_DIRS = 512;
+
+  auto countMatches = [&](uint16_t& outCount) -> bool {
+    outCount = 0;
+    auto root = Storage.open(CACHE_ROOT);
+    if (!root || !root.isDirectory()) return false;
+    uint16_t scannedDirs = 0;
+    for (auto entry = root.openNextFile(); entry && scannedDirs < MAX_SCAN_DIRS; entry = root.openNextFile()) {
+      if (!entry.isDirectory()) continue;
+      entry.getName(subName.get(), MAX_SLEEP_FILE_NAME_LEN);
+      if (subName[0] == '\0' || subName[0] == '.') continue;
+      ++scannedDirs;
+
+      for (auto child = entry.openNextFile(); child; child = entry.openNextFile()) {
+        if (child.isDirectory()) continue;
+        child.getName(fileName.get(), MAX_SLEEP_FILE_NAME_LEN);
+        if (!isBookCoverBmpName(fileName.get(), allowThumb)) continue;
+        ++outCount;
+        if (outCount == UINT16_MAX) return true;
+      }
+    }
+    return outCount > 0;
+  };
+
+  uint16_t total = 0;
+  if (!countMatches(total) || total == 0) return false;
+
+  const uint16_t target = static_cast<uint16_t>(random(total));
+  uint16_t index = 0;
+
+  auto root = Storage.open(CACHE_ROOT);
+  if (!root || !root.isDirectory()) return false;
+  uint16_t scannedDirs = 0;
+  for (auto entry = root.openNextFile(); entry && scannedDirs < MAX_SCAN_DIRS; entry = root.openNextFile()) {
+    if (!entry.isDirectory()) continue;
+    entry.getName(subName.get(), MAX_SLEEP_FILE_NAME_LEN);
+    if (subName[0] == '\0' || subName[0] == '.') continue;
+    ++scannedDirs;
+
+    for (auto child = entry.openNextFile(); child; child = entry.openNextFile()) {
+      if (child.isDirectory()) continue;
+      child.getName(fileName.get(), MAX_SLEEP_FILE_NAME_LEN);
+      if (!isBookCoverBmpName(fileName.get(), allowThumb)) continue;
+      if (index++ == target) {
+        selectedPath.reserve(sizeof(CACHE_ROOT) + 1 + strlen(subName.get()) + 1 + strlen(fileName.get()));
+        selectedPath = CACHE_ROOT;
+        selectedPath += '/';
+        selectedPath += subName.get();
+        selectedPath += '/';
+        selectedPath += fileName.get();
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool tryRenderRandomBookCover(const std::function<void(const Bitmap&)>& renderFn) {
+  std::string coverPath;
+  if (!selectRandomCachedBookCover(coverPath, false) && !selectRandomCachedBookCover(coverPath, true)) {
+    return false;
+  }
+  HalFile file;
+  if (!Storage.openFileForRead("SLP", coverPath, file)) return false;
+  Bitmap bitmap(file);
+  if (bitmap.parseHeaders() != BmpReaderError::Ok) return false;
+  LOG_DBG("SLP", "Rendering random cached book cover: %s", coverPath.c_str());
+  renderFn(bitmap);
+  return true;
+}
+
 }  // namespace
 
 void SleepActivity::onEnter() {
@@ -872,12 +979,136 @@ void SleepActivity::renderCustomSleepScreen() const {
     if (renderCustomSleepBmp(selectedPath)) return;
   }
 
+  if (tryRenderRandomBookCover([this](const Bitmap& bmp) { renderBitmapSleepScreen(bmp); })) return;
+
   renderDefaultSleepScreen();
 }
 
 // Sleep screens paint with kSleepClean: HALF, not
 // the multi-flash GC waveform (0xF7) that FULL_REFRESH selects (#2471's blinking
 // complaint), except on Metalio.
+
+namespace {
+void drawSleepProgressRing(const GfxRenderer& renderer, const int cx, const int cy, const int rad, const uint32_t pct) {
+  renderer.drawArc(rad, cx, cy, 1, 1, 2, true);
+  renderer.drawArc(rad, cx, cy, -1, 1, 2, true);
+  renderer.drawArc(rad, cx, cy, 1, -1, 2, true);
+  renderer.drawArc(rad, cx, cy, -1, -1, 2, true);
+  const uint32_t clamped = std::min<uint32_t>(100, pct);
+  const int steps = static_cast<int>(clamped * 60 / 100);
+  for (int i = 0; i < steps; ++i) {
+    const float a0 = (-1.5707963f) + (static_cast<float>(i) / 60.0f) * 6.2831853f;
+    const float a1 = (-1.5707963f) + (static_cast<float>(i + 1) / 60.0f) * 6.2831853f;
+    for (int dr = -2; dr <= 2; ++dr) {
+      const float rr = static_cast<float>(rad + dr);
+      renderer.drawLine(cx + static_cast<int>(cosf(a0) * rr), cy + static_cast<int>(sinf(a0) * rr),
+                        cx + static_cast<int>(cosf(a1) * rr), cy + static_cast<int>(sinf(a1) * rr), true);
+    }
+  }
+}
+
+uint32_t countVocabTsvWords() {
+  HalFile f;
+  if (!Storage.openFileForRead("SLP", X4ProRuntime::VOCAB_TSV_PATH, f)) return 0;
+  uint32_t count = 0;
+  bool inLine = false;
+  while (true) {
+    const int ch = f.read();
+    if (ch < 0) break;
+    if (ch == '\n') {
+      if (inLine) ++count;
+      inLine = false;
+    } else if (ch != '\r') {
+      inLine = true;
+    }
+  }
+  if (inLine) ++count;
+  f.close();
+  return count;
+}
+
+void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
+  const int w = renderer.getScreenWidth();
+  const int h = renderer.getScreenHeight();
+  X4ProRuntime::loadConfigs();
+  X4ProRuntime::loadStats();
+  const auto& st = X4ProRuntime::state();
+
+  // Top bar
+  renderer.drawText(UI_10_FONT_ID, 20, 14, "CrossPoint", true);
+  const time_t nowSec = time(nullptr);
+  const bool rtcOk = X4ProRuntime::isRtcValid(nowSec);
+  char dayLabel[24] = "";
+  char dmLabel[16] = "--/--";
+  char yrLabel[12] = "";
+  if (rtcOk) {
+    struct tm localTm {};
+    localtime_r(&nowSec, &localTm);
+    static const char* kDays[7] = {"Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"};
+    snprintf(dayLabel, sizeof(dayLabel), "%s", kDays[localTm.tm_wday % 7]);
+    snprintf(dmLabel, sizeof(dmLabel), "%02d/%02d", localTm.tm_mday, localTm.tm_mon + 1);
+    snprintf(yrLabel, sizeof(yrLabel), "%04d", localTm.tm_year + 1900);
+    char updBuf[32];
+    snprintf(updBuf, sizeof(updBuf), "Cập nhật %02d:%02d", localTm.tm_hour, localTm.tm_min);
+    const int uw = renderer.getTextWidth(UI_10_FONT_ID, updBuf);
+    renderer.drawText(UI_10_FONT_ID, w - 20 - uw, 14, updBuf, true);
+  }
+
+  // Big centered date block
+  if (dayLabel[0] != '\0') renderer.drawCenteredText(UI_12_FONT_ID, 56, dayLabel, true, EpdFontFamily::BOLD);
+  renderer.drawCenteredText(NOTOSANS_18_FONT_ID, 84, dmLabel, true, EpdFontFamily::BOLD);
+  if (yrLabel[0] != '\0') renderer.drawCenteredText(UI_12_FONT_ID, 128, yrLabel, true);
+
+  // Two side-by-side summary cards: ĐỌC SÁCH | TỪ VỰNG
+  const int cardY = 186, cardH = 112, cardW = (w - 52) / 2;
+  // Left: Reading stats card
+  renderer.drawRoundedRect(20, cardY, cardW, cardH, 1, 12, true);
+  const uint32_t readPct = st.dailyGoalMinutes > 0 ? std::min<uint32_t>(100, st.todayMinutes * 100 / st.dailyGoalMinutes) : 0;
+  drawSleepProgressRing(renderer, 58, cardY + 50, 26, readPct);
+  char rpBuf[12];
+  snprintf(rpBuf, sizeof(rpBuf), "%lu%%", static_cast<unsigned long>(readPct));
+  const int rpw = renderer.getTextWidth(UI_10_FONT_ID, rpBuf, EpdFontFamily::BOLD);
+  renderer.drawText(UI_10_FONT_ID, 58 - rpw / 2, cardY + 42, rpBuf, true, EpdFontFamily::BOLD);
+  renderer.drawText(UI_10_FONT_ID, 32, cardY + 86, "hôm nay", true);
+  renderer.drawText(UI_10_FONT_ID, 94, cardY + 18, "ĐỌC SÁCH", true);
+  char rmBuf[32];
+  snprintf(rmBuf, sizeof(rmBuf), "%lu/%lu phút", static_cast<unsigned long>(st.todayMinutes),
+           static_cast<unsigned long>(st.dailyGoalMinutes));
+  renderer.drawText(UI_12_FONT_ID, 94, cardY + 40, rmBuf, true, EpdFontFamily::BOLD);
+  // Fixed concise label so it never clips like "12 ngày liên ..."
+  char stkBuf[32];
+  snprintf(stkBuf, sizeof(stkBuf), "Chuỗi %lu ngày", static_cast<unsigned long>(st.streakDays));
+  renderer.drawText(UI_10_FONT_ID, 94, cardY + 68, stkBuf, true);
+
+  // Right: Vocab card
+  const int rx = 20 + cardW + 12;
+  const uint32_t vCount = countVocabTsvWords();
+  renderer.drawRoundedRect(rx, cardY, cardW, cardH, 1, 12, true);
+  drawSleepProgressRing(renderer, rx + 38, cardY + 50, 26, vCount > 0 ? 100 : 0);
+  char vnBuf[16];
+  snprintf(vnBuf, sizeof(vnBuf), "%lu", static_cast<unsigned long>(vCount));
+  const int vnw = renderer.getTextWidth(UI_12_FONT_ID, vnBuf, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, rx + 38 - vnw / 2, cardY + 40, vnBuf, true, EpdFontFamily::BOLD);
+  renderer.drawText(UI_10_FONT_ID, rx + 74, cardY + 18, "TỪ VỰNG", true);
+  char vlBuf[32];
+  snprintf(vlBuf, sizeof(vlBuf), "%lu từ đã lưu", static_cast<unsigned long>(vCount));
+  renderer.drawText(UI_12_FONT_ID, rx + 74, cardY + 40, vlBuf, true, EpdFontFamily::BOLD);
+  renderer.drawText(UI_10_FONT_ID, rx + 74, cardY + 68, "/Vocab/reading.tsv", true);
+
+  // Currently reading book
+  const auto& books = RECENT_BOOKS.getBooks();
+  if (!books.empty()) {
+    renderer.drawText(UI_10_FONT_ID, 24, 336, "ĐANG ĐỌC", true);
+    const std::string tShort = renderer.truncatedText(NOTOSANS_16_FONT_ID, books.front().title.c_str(), w - 48,
+                                                      EpdFontFamily::BOLD);
+    renderer.drawText(NOTOSANS_16_FONT_ID, 24, 360, tShort.c_str(), true, EpdFontFamily::BOLD);
+  }
+
+  // Footer prompt matching Zenix
+  renderer.drawCenteredText(UI_10_FONT_ID, h - 42, "Đang ngủ · bấm nút nguồn để mở", true);
+}
+}  // namespace
+
 void SleepActivity::renderDefaultSleepScreen() const {
   if (SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::TRANSPARENT_CUSTOM &&
       SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
@@ -888,6 +1119,11 @@ void SleepActivity::renderDefaultSleepScreen() const {
   const auto pageHeight = renderer.getScreenHeight();
 
   renderer.clearScreen();
+  if (pageWidth <= pageHeight) {
+    drawZenixSleepDashboardImpl(renderer);
+    renderer.displayBuffer(kSleepClean);
+    return;
+  }
   renderer.drawImage(Logo120, (pageWidth - 120) / 2, (pageHeight - 120) / 2, 120, 120);
   renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 + 70, tr(STR_CROSSPOINT), true, EpdFontFamily::BOLD);
   renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 95, tr(STR_SLEEPING));
@@ -1117,6 +1353,9 @@ void SleepActivity::renderCoverSleepScreen() const {
   }
 
   if (APP_STATE.openEpubPath.empty()) {
+    if (!withOverlay && tryRenderRandomBookCover([this](const Bitmap& bmp) { renderBitmapSleepScreen(bmp); })) {
+      return;
+    }
     return (this->*renderNoCoverSleepScreen)();
   }
 

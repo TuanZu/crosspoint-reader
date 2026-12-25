@@ -102,4 +102,29 @@ class HomeActivity final : public Activity {
   void loop() override;
   void render(RenderLock&&) override;
   bool isHomeActivity() const override { return true; }
+
+ private:
+  // Zenix-style Dashboard state (4-tab bottom bar + Stats + Vocab + More popup)
+  enum class ZenixView : uint8_t { Dashboard = 0, Stats = 1, Vocab = 2, Flashcard = 3 };
+  struct VocabCard {
+    std::string word;
+    std::string meaning;
+  };
+  bool zenixDashboardEnabled = true;
+  ZenixView zenixView = ZenixView::Dashboard;
+  bool zenixMoreOpen = false;
+  int zenixTab = 0;  // 0=Library, 1=Stats, 2=Vocab, 3=More
+  std::vector<VocabCard> zenixCards;
+  size_t zenixCardIdx = 0;
+  bool zenixCardBack = false;
+  void loadZenixVocab();
+  void drawZenixBitmapCover(const std::string& thumbPath, int x, int y, int w, int h) const;
+  void renderZenixDashboard();
+  void renderZenixStats();
+  void renderZenixVocab();
+  void renderZenixFlashcard();
+  void renderZenixMorePopup();
+  void renderZenixBottomBar() const;
+  bool handleZenixTouch(int tx, int ty);
+  bool handleZenixButtons();
 };

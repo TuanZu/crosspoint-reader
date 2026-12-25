@@ -234,7 +234,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   };
 
   // Sleep screen settings
-  uint8_t sleepScreen = DARK;
+  uint8_t sleepScreen = COVER_CUSTOM;
   // Night mode: inverted output polarity, applied to every activity per
   // render by ActivityManager. The sleep screen opts out itself.
   uint8_t screenInverted = 0;
@@ -245,7 +245,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Status bar settings
   uint8_t statusBarChapterPageCount = 1;
   uint8_t statusBarBookProgressPercentage = 1;
-  uint8_t statusBarProgressBar = HIDE_PROGRESS;
+  uint8_t statusBarProgressBar = BOOK_PROGRESS;
   uint8_t statusBarProgressBarThickness = PROGRESS_BAR_NORMAL;
   uint8_t statusBarTitle = CHAPTER_TITLE;
   uint8_t statusBarBattery = 1;
@@ -351,7 +351,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t focusReadingEnabled = 0;
   // Reading Guidelines - draws a thin line under each line of body text
   uint8_t readingGuidelinesEnabled = 0;
-  uint8_t readerMenuStyle = READER_MENU_LIST;
+  uint8_t readerMenuStyle = READER_MENU_TOOLBAR;
   // SD card font family name (empty = use built-in fontFamily)
   char sdFontFamilyName[32] = "";
 #if CROSSPOINT_DESSEN_APPS
@@ -367,7 +367,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // a UTF-8 folder name can take 2 or 3 bytes per character.
   char dictionaryName[128] = "";
   // Save successful dictionary lookups to vocabulary history (default off).
-  uint8_t vocabularyHistoryEnabled = 0;
+  uint8_t vocabularyHistoryEnabled = 1;
   // Master switch for all SD-card plugin discovery/execution. New installs keep
   // this disabled; settings migration enables it when pre-existing plugin files
   // are found so a firmware update never silently disables an existing setup.

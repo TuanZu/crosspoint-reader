@@ -34,6 +34,7 @@
 #include "ClipSelectionActivity.h"
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
+#include "custom/x4pro_runtime.h"
 #include "CrossPointState.h"
 #include "DictionaryWordSelectActivity.h"
 #include "EpubReaderBookmarksActivity.h"
@@ -239,6 +240,91 @@ ClipSelectionActivity::Selection lookupReturnSelectionFor(const ClippingResult& 
   // The restored cursor lands on lastWord, so make that the end the user was extending.
   if (clipping.cursorAtStart) return {0, 0, clipping.endWordIndex, clipping.startWordIndex, true};
   return {0, 0, clipping.startWordIndex, clipping.endWordIndex, true};
+}
+
+
+// --- X4 Pro Personal Core v3: Integrated Line Guide (H+V), Presets, Pomodoro, Stats, Touch Lock, Dict Swap ---
+using LineGuideMode = X4ProRuntime::LineGuideMode;
+
+LineGuideMode loadLineGuideMode() {
+  X4ProRuntime::loadConfigs();
+  return X4ProRuntime::state().guideMode;
+}
+
+void drawLineGuideOverlay(GfxRenderer& renderer, const Page& page, const int fontId, const int orientedMarginTop,
+                          const int orientedMarginLeft, const int orientedMarginRight) {
+  X4ProRuntime::loadConfigs();
+  const auto& st = X4ProRuntime::state();
+  const LineGuideMode mode = st.guideMode;
+  if (mode == LineGuideMode::Off && !st.verticalGuide) return;
+  if (renderer.getRenderMode() != GfxRenderer::BW) return;
+
+  const int screenW = renderer.getScreenWidth();
+  const int screenH = renderer.getScreenHeight();
+  const int bodyWidth = screenW - orientedMarginLeft - orientedMarginRight;
+  if (bodyWidth <= 0) return;
+
+  if (mode != LineGuideMode::Off) {
+    const int extraOffset = X4ProRuntime::LINE_GUIDE_OFFSETS_PX[st.guideOffsetIdx];
+    int lastY = -100;
+
+    for (const auto& element : page.elements) {
+      if (element->getTag() != TAG_PageLine) continue;
+      const auto& line = static_cast<const PageLine&>(*element);
+      const auto& block = line.getBlock();
+      if (!block || !block->valid()) continue;
+
+      const int baseOffset = block->guidelineOffset(renderer, fontId);
+      if (baseOffset == 0) continue;
+
+      const int lineY = orientedMarginTop + line.yPos + baseOffset + extraOffset;
+      if (lineY < 0 || lineY >= screenH) continue;
+      if (lineY - lastY < 8) continue;
+      lastY = lineY;
+
+      const int xStart = std::max(0, orientedMarginLeft + element->xPos);
+      const int rawWidth = bodyWidth - element->xPos - block->getBlockStyle().rightInset();
+      const int xEnd = std::min(screenW, xStart + std::max(0, rawWidth));
+      const int width = xEnd - xStart;
+      if (width <= 0) continue;
+
+      switch (mode) {
+        case LineGuideMode::Solid:
+          renderer.fillRect(xStart, lineY, width, 1, true);
+          break;
+        case LineGuideMode::Dashed:
+          for (int x = xStart; x < xEnd; ++x) {
+            if (((x - xStart) & 7) < 4) renderer.drawPixel(x, lineY, true);
+          }
+          break;
+        case LineGuideMode::SparseDots:
+          for (int x = xStart; x < xEnd; ++x) {
+            if (((x - xStart) % 6) == 0) renderer.drawPixel(x, lineY, true);
+          }
+          break;
+        case LineGuideMode::FineDots:
+        default:
+          for (int x = xStart; x < xEnd; ++x) {
+            if (((x - xStart) & 3) == 0) renderer.drawPixel(x, lineY, true);
+          }
+          break;
+      }
+    }
+  }
+
+  // Optional subtle vertical rhythm guides along left/right body edges
+  if (st.verticalGuide) {
+    const int xL = std::max(0, orientedMarginLeft - 2);
+    const int xR = std::min(screenW - 1, orientedMarginLeft + bodyWidth + 1);
+    const int yStart = std::max(0, orientedMarginTop);
+    const int yEnd = std::min(screenH, screenH - 28);
+    for (int y = yStart; y < yEnd; ++y) {
+      if (((y - yStart) % 6) == 0) {
+        renderer.drawPixel(xL, y, true);
+        renderer.drawPixel(xR, y, true);
+      }
+    }
+  }
 }
 
 }  // namespace
@@ -792,6 +878,7 @@ void EpubReaderActivity::openClippings() {
 }
 
 void EpubReaderActivity::loop() {
+  X4ProRuntime::tickPomodoro(millis());
   if (loadFailurePopup.isActive()) {
     loadFailurePopup.handleInput(mappedInput, [this] { requestUpdate(); });
     return;
@@ -1067,7 +1154,7 @@ void EpubReaderActivity::loop() {
     }
   }
 
-  const bool touchMenu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput, rtlBook);
+  const bool touchMenu = !X4ProRuntime::state().touchLocked && ReaderUtils::isTouchMenuGesture(renderer, mappedInput, rtlBook);
   if (confirmReleased || touchMenu) {
     if (touchMenu) haptic_feedback::touchAction();
     // Toolbar style: the page is on screen and in the framebuffer, so paint the
@@ -2427,8 +2514,14 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     memcpy(renderer.getFrameBuffer(), pagePrerender.bw.get(), pagePrerender.planeBytes);
   } else {
     drewClippingHighlights = drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
-    EpubReaderUtils::renderPage(renderer, *page, fontId, orientedMarginLeft, orientedMarginTop);
+    if (loadLineGuideMode() != LineGuideMode::Off) {
+      page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+    } else {
+      EpubReaderUtils::renderPage(renderer, *page, fontId, orientedMarginLeft, orientedMarginTop);
+    }
   }
+  X4ProRuntime::recordPageActivity(millis());
+  drawLineGuideOverlay(renderer, *page, fontId, orientedMarginTop, orientedMarginLeft, orientedMarginRight);
   renderStatusBar();
   const auto tBwRender = millis();
 
@@ -2937,6 +3030,10 @@ void EpubReaderActivity::renderStatusBar() const {
     title = epub ? epub->getTitle() : "";
   }
 
+  const std::string pomoBadge = X4ProRuntime::pomodoroStatusBadge();
+  if (!pomoBadge.empty()) {
+    title = title.empty() ? pomoBadge : (pomoBadge + "  " + title);
+  }
   GUI.drawStatusBar(renderer, bookProgress, currentPage, pageCount, title, 0, textYOffset, true, currentPageBookmarked,
                     section ? section->isBuilding() : false);
 }
@@ -2948,7 +3045,7 @@ void EpubReaderActivity::renderStatusBar() const {
 namespace {
 constexpr StrId kTextRowNames[] = {StrId::STR_FONT, StrId::STR_FONT_SIZE, StrId::STR_LINE_SPACING,
                                    StrId::STR_PARA_ALIGNMENT, StrId::STR_FOCUS_READING};
-constexpr int kTextRowCount = static_cast<int>(std::size(kTextRowNames));
+constexpr int kTextRowCount = static_cast<int>(std::size(kTextRowNames)) + 8;
 }  // namespace
 
 bool EpubReaderActivity::usesToolbarMenu() const {
@@ -2967,7 +3064,15 @@ std::string EpubReaderActivity::currentChapterTitle() const {
 }
 
 std::string EpubReaderActivity::textRowName(int row) const {
-  return row >= 0 && row < kTextRowCount ? I18N.get(kTextRowNames[row]) : "";
+  if (row == 5) return "Line guide";
+  if (row == 6) return "Guide offset";
+  if (row == 7) return "Vertical guide";
+  if (row == 8) return "Preset";
+  if (row == 9) return "Pomodoro";
+  if (row == 10) return "Touch lock";
+  if (row == 11) return "Dictionary";
+  if (row == 12) return "Warm sched";
+  return row >= 0 && row < static_cast<int>(std::size(kTextRowNames)) ? I18N.get(kTextRowNames[row]) : "";
 }
 
 std::string EpubReaderActivity::textRowValue(int row) const {
@@ -2982,6 +3087,22 @@ std::string EpubReaderActivity::textRowValue(int row) const {
       return I18N.get(LINE_SPACING_IDS[SETTINGS.lineSpacing % CrossPointSettings::LINE_COMPRESSION_COUNT]);
     case 3:
       return I18N.get(ALIGNMENT_IDS[SETTINGS.paragraphAlignment % CrossPointSettings::PARAGRAPH_ALIGNMENT_COUNT]);
+    case 5:
+      return X4ProRuntime::guideLabel(loadLineGuideMode());
+    case 6:
+      return X4ProRuntime::offsetLabel(X4ProRuntime::state().guideOffsetIdx);
+    case 7:
+      return X4ProRuntime::state().verticalGuide ? "On" : "Off";
+    case 8:
+      return X4ProRuntime::presetLabel(X4ProRuntime::state().preset);
+    case 9:
+      return X4ProRuntime::pomodoroValueLabel();
+    case 10:
+      return X4ProRuntime::state().touchLocked ? "On" : "Off";
+    case 11:
+      return X4ProRuntime::shortDictLabel();
+    case 12:
+      return X4ProRuntime::warmSchedLabel(X4ProRuntime::state().warmSched);
     default:
       return "";
   }
@@ -3381,6 +3502,66 @@ void EpubReaderActivity::handleOverlayInput() {
         // Focus Reading is a genuine on/off: a tap toggles and applies live.
         SETTINGS.focusReadingEnabled = SETTINGS.focusReadingEnabled ? 0 : 1;
         applyTextSettingLive();
+      } else if (panelIndex == 5) {
+        auto& st = X4ProRuntime::state();
+        st.guideMode = static_cast<LineGuideMode>((static_cast<uint8_t>(st.guideMode) + 1) % X4ProRuntime::LINE_GUIDE_MODE_COUNT);
+        X4ProRuntime::saveLineGuideCfg();
+        {
+          RenderLock lock;
+          pagePrerender.valid = false;
+        }
+        discardOverlayPage();
+        requestUpdate();
+      } else if (panelIndex == 6) {
+        auto& st = X4ProRuntime::state();
+        st.guideOffsetIdx = (st.guideOffsetIdx + 1) % X4ProRuntime::LINE_GUIDE_OFFSET_COUNT;
+        X4ProRuntime::saveLineGuideCfg();
+        {
+          RenderLock lock;
+          pagePrerender.valid = false;
+        }
+        discardOverlayPage();
+        requestUpdate();
+      } else if (panelIndex == 7) {
+        auto& st = X4ProRuntime::state();
+        st.verticalGuide = !st.verticalGuide;
+        X4ProRuntime::saveLineGuideCfg();
+        {
+          RenderLock lock;
+          pagePrerender.valid = false;
+        }
+        discardOverlayPage();
+        requestUpdate();
+      } else if (panelIndex == 8) {
+        auto& st = X4ProRuntime::state();
+        st.preset = static_cast<X4ProRuntime::ReadingPreset>((static_cast<uint8_t>(st.preset) + 1) % 3);
+        if (st.preset == X4ProRuntime::ReadingPreset::Focus) {
+          st.guideMode = LineGuideMode::SparseDots;
+          SETTINGS.focusReadingEnabled = 1;
+          if (st.pomoMinutes == 0) X4ProRuntime::cyclePomodoro(millis());
+        } else if (st.preset == X4ProRuntime::ReadingPreset::Night) {
+          SETTINGS.focusReadingEnabled = 0;
+          SETTINGS.frontlightWarmth = 75;
+        } else {
+          SETTINGS.focusReadingEnabled = 0;
+        }
+        X4ProRuntime::saveLineGuideCfg();
+        applyTextSettingLive();
+      } else if (panelIndex == 9) {
+        X4ProRuntime::cyclePomodoro(millis());
+        requestUpdate();
+      } else if (panelIndex == 10) {
+        auto& st = X4ProRuntime::state();
+        st.touchLocked = !st.touchLocked;
+        requestUpdate();
+      } else if (panelIndex == 11) {
+        X4ProRuntime::cycleDictionary();
+        requestUpdate();
+      } else if (panelIndex == 12) {
+        auto& st = X4ProRuntime::state();
+        st.warmSched = static_cast<X4ProRuntime::WarmScheduleMode>((static_cast<uint8_t>(st.warmSched) + 1) % 4);
+        X4ProRuntime::saveWarmScheduleCfg();
+        requestUpdate();
       } else {
         // Enum rows open the Settings-style option picker.
         showTextRowPopup(panelIndex);

@@ -141,9 +141,9 @@ size_t safeHtmlPrefixBytes(const std::string& source, const size_t start, const 
 
 time_t validLookupTime() {
   struct tm local = {};
-  if (halClock.localTime(local) && local.tm_year >= 120) return mktime(&local);
+  if (halClock.localTime(local) && local.tm_year >= 126) return mktime(&local);
   const time_t systemTime = time(nullptr);
-  return systemTime >= 1577836800 ? systemTime : 0;
+  return systemTime >= 1767225600 ? systemTime : 0;
 }
 // A bounded structural check lets us preserve a final JSON object without a newline.
 // Vocabulary records have a flat JSON schema; the check also respects quoted braces.
@@ -223,6 +223,51 @@ bool recoverIncompleteRecord(HalFile& file) {
   }
   return recoverTail(file, 0, size);
 }
+
+// Parallel TSV export bridge for Anki / SRS workflows (/Vocab/reading.tsv).
+constexpr char VOCAB_TSV_DIR[] = "/Vocab";
+constexpr char VOCAB_TSV_PATH[] = "/Vocab/reading.tsv";
+
+void writeSanitizedTsvField(HalFile& out, const std::string& text, const size_t maxBytes) {
+  const size_t limit = std::min(text.size(), maxBytes);
+  const size_t safeLen = limit < text.size() ? utf8SafeTruncateBuffer(text.data(), limit) : limit;
+  bool prevSpace = false;
+  for (size_t i = 0; i < safeLen; ++i) {
+    char c = text[i];
+    if (c == '\t' || c == '\r' || c == '\n') c = ' ';
+    if (c == ' ' && prevSpace) continue;
+    prevSpace = (c == ' ');
+    out.write(static_cast<uint8_t>(c));
+  }
+}
+
+void appendVocabTsvBridge(const std::string& word, const std::string& headword, const std::string& definition,
+                          const std::string& bookTitle, const time_t timestamp) {
+  if (!Storage.exists(VOCAB_TSV_DIR)) Storage.mkdir(VOCAB_TSV_DIR);
+  const bool needHeader = !Storage.exists(VOCAB_TSV_PATH);
+  HalFile tsv = Storage.open(VOCAB_TSV_PATH, O_RDWR | O_CREAT | O_AT_END);
+  if (!tsv) return;
+  if (needHeader || tsv.fileSize() == 0) {
+    static constexpr char HEADER[] = "word\theadword\tdefinition\tbook\ttimestamp\n";
+    tsv.write(HEADER, sizeof(HEADER) - 1);
+  }
+  writeSanitizedTsvField(tsv, word, MAX_WORD_BYTES);
+  tsv.write(static_cast<uint8_t>('\t'));
+  writeSanitizedTsvField(tsv, headword, MAX_WORD_BYTES);
+  tsv.write(static_cast<uint8_t>('\t'));
+  writeSanitizedTsvField(tsv, definition, 512);
+  tsv.write(static_cast<uint8_t>('\t'));
+  writeSanitizedTsvField(tsv, bookTitle, MAX_TITLE_BYTES);
+  tsv.write(static_cast<uint8_t>('\t'));
+  if (timestamp > 0) {
+    char digits[16];
+    const int n = snprintf(digits, sizeof(digits), "%lu", static_cast<unsigned long>(timestamp));
+    if (n > 0) tsv.write(digits, static_cast<size_t>(n));
+  }
+  tsv.write(static_cast<uint8_t>('\n'));
+  tsv.close();
+}
+
 }  // namespace
 
 bool VocabularyStore::append(const VocabularyContext& context, const std::string& word, const std::string& headword,
@@ -336,5 +381,8 @@ bool VocabularyStore::append(const VocabularyContext& context, const std::string
   const bool closed = file.close();
   if (!closed) LOG_ERR("VOCAB", "Failed to flush vocabulary record");
   if (!written) LOG_ERR("VOCAB", "Could not append vocabulary record");
+  if (written && closed) {
+    appendVocabTsvBridge(word, headword, *exportedDefinition, context.title, timestamp);
+  }
   return written && closed;
 }

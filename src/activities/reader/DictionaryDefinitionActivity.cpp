@@ -16,6 +16,11 @@
 #include <utility>
 
 #include "CrossPointSettings.h"
+#include "custom/x4pro_runtime.h"
+#include "fontIds.h"
+#include <HalStorage.h>
+#include <Utf8.h>
+#include <common/FsApiConstants.h>
 #include "HapticFeedback.h"
 #include "ReaderUtils.h"
 #include "components/HeaderBackTapTarget.h"
@@ -40,6 +45,34 @@ constexpr size_t MAX_PLAIN_WORDS = (MAX_LINE_BYTES + 1) / 2;
 // reader and word-select. Bigger definitions take the span-based plain-text
 // path, which holds no per-page copies.
 constexpr size_t MAX_STYLED_HTML_BYTES = 16 * 1024;
+
+
+bool g_ddSavedFlash = false;
+
+void appendWordToReadingTsv(const std::string& word, const std::string& def) {
+  if (word.empty()) return;
+  std::string cleanWord = word;
+  std::string cleanDef = def;
+  for (char& c : cleanWord) {
+    if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+  }
+  for (char& c : cleanDef) {
+    if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+  }
+  if (cleanDef.size() > 140) cleanDef.resize(utf8SafeTruncateBuffer(cleanDef.data(), 140));
+
+  if (!Storage.exists("/Vocab")) {
+    Storage.mkdir("/Vocab");
+  }
+  // Append, never truncate: openFileForWrite() would erase the saved words.
+  HalFile f = Storage.open(X4ProRuntime::VOCAB_TSV_PATH, O_RDWR | O_CREAT | O_AT_END);
+  if (f) {
+    const std::string line = cleanWord + "\t" + cleanDef + "\n";
+    f.write(reinterpret_cast<const uint8_t*>(line.data()), line.size());
+    f.close();
+    g_ddSavedFlash = true;
+  }
+}
 
 }  // namespace
 
@@ -131,6 +164,7 @@ bool DictionaryDefinitionActivity::enableLookup(Dictionary& dictionary, std::str
 }
 
 void DictionaryDefinitionActivity::onEnter() {
+  g_ddSavedFlash = false;
   Activity::onEnter();
   initialLayoutFailed = !prepareDefinition(content);
   if (initialLayoutFailed) {
@@ -590,6 +624,28 @@ void DictionaryDefinitionActivity::startSelection(const int x, const int y) {
 }
 
 void DictionaryDefinitionActivity::loop() {
+  {
+    int tx = 0, ty = 0;
+    if (mappedInput.wasScreenTapped(tx, ty)) {
+      const int sw = renderer.getScreenWidth();
+      const int sh = renderer.getScreenHeight();
+      const int pillY0 = sh - 92;
+      const int pillY1 = sh - 48;
+      if (ty >= pillY0 && ty <= pillY1) {
+        if (tx >= sw / 2) {
+          // "+ Ôn tập" -> append to /Vocab/reading.tsv
+          appendWordToReadingTsv(content.headword, content.text);
+          requestUpdate();
+          return;
+        } else {
+          // "A-V / V-A" -> cycle StarDict dictionary
+          X4ProRuntime::cycleDictionary();
+          requestUpdate();
+          return;
+        }
+      }
+    }
+  }
   if (initialLayoutFailed) {
     if (millis() - messageTime >= MESSAGE_DURATION_MS) finish();
     return;
@@ -733,6 +789,25 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
 
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), lookup ? tr(STR_LOOKUP) : "", (currentPage > 0 ? "<" : ""),
                                             (currentPage + 1 < totalPages ? ">" : ""));
+  // Compact StarDict quick-action pills above footer hints: [A-V/V-A]  [+ Ôn tập]
+  {
+    const int sw = renderer.getScreenWidth();
+    const int sh = renderer.getScreenHeight();
+    const int pillY = sh - 90;
+    const int pillH = 38;
+    const int pillW = (sw - 44) / 2;
+    const std::string dictLbl = "Dict: " + X4ProRuntime::shortDictLabel();
+    renderer.drawRoundedRect(16, pillY, pillW, pillH, 1, 10, true);
+    const int dlw = renderer.getTextWidth(UI_10_FONT_ID, dictLbl.c_str());
+    renderer.drawText(UI_10_FONT_ID, 16 + (pillW - dlw) / 2, pillY + 10, dictLbl.c_str(), true);
+
+    const int rx = 16 + pillW + 12;
+    const char* srsLbl = g_ddSavedFlash ? "Đã lưu!" : "+ Ôn tập";
+    if (g_ddSavedFlash) renderer.drawRoundedRect(rx, pillY, pillW, pillH, 2, 10, true);
+    else renderer.fillRoundedRect(rx, pillY, pillW, pillH, 10, Color::Black);
+    const int slw = renderer.getTextWidth(UI_10_FONT_ID, srsLbl, EpdFontFamily::BOLD);
+    renderer.drawText(UI_10_FONT_ID, rx + (pillW - slw) / 2, pillY + 10, srsLbl, g_ddSavedFlash, EpdFontFamily::BOLD);
+  }
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   if (messageVisible) {
     GUI.drawPopup(renderer, I18N.get(message));

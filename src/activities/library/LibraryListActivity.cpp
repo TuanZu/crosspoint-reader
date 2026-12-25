@@ -71,6 +71,18 @@ const char* tabLabelFor(const int tab) {
   return tr(STR_LIBRARY_TAB_RECENT);
 }
 
+
+// Hide system/metadata .txt files from Recent shelf and Search results.
+bool isSystemHiddenTxt(const std::string& path) {
+  const size_t slash = path.find_last_of('/');
+  std::string name = (slash == std::string::npos) ? path : path.substr(slash + 1);
+  for (char& c : name) {
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  }
+  return name == "notice.txt" || name == "crash_report.txt" || name == "my clippings.txt" ||
+         name == "license.txt" || name == "readme.txt";
+}
+
 }  // namespace
 
 LibraryListActivity::LibraryListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
@@ -180,7 +192,7 @@ void LibraryListActivity::resolvePinned() {
   pinnedTotal = 0;
   const size_t count = std::min<size_t>(books.size(), RecentBooksStore::MAX_RECENT_BOOKS);
   for (size_t i = 0; i < count; i++) {
-    if (!library::isLibraryBookFile(books[i].path)) continue;
+    if (!library::isLibraryBookFile(books[i].path) || isSystemHiddenTxt(books[i].path)) continue;
     pinnedStoreIndices[pinnedTotal] = static_cast<uint8_t>(i);
     pinnedAscRows[pinnedTotal++] = 0xFFFF;
   }
@@ -673,6 +685,8 @@ void LibraryListActivity::applyFilter() {
     const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(row));
     library::ClixRecord record{};
     if (ordinal == 0xFFFF || !index.readRecord(ordinal, record)) continue;
+    std::string recordPath;
+    if (index.readPath(record, recordPath) && isSystemHiddenTxt(recordPath)) continue;
     if (library::matchesQuery(std::string_view(record.fold, record.foldLen), needle)) {
       matches[matchCount++] = static_cast<uint16_t>(row);
       continue;
