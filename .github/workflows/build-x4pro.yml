@@ -1,0 +1,174 @@
+name: Build Custom CrossPoint X4 Pro
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_firmware_mb:
+        description: "Ngưỡng dung lượng an toàn tối đa (MB)"
+        required: false
+        type: string
+        default: "6.0"
+      custom_version:
+        description: "Phiên bản ghi trong tên file .bin"
+        required: false
+        type: string
+        default: "2.1.0-personal-v7"
+  push:
+    branches:
+      - main
+      - custom-x4pro
+      - develop
+
+permissions:
+  contents: read
+
+jobs:
+  build-x4pro:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout upstream base
+        uses: actions/checkout@v4
+        with:
+          repository: crosspoint-reader/crosspoint-reader
+          ref: a7821a29aa61677a0a768dd84dfc60a0404b74ff
+          submodules: recursive
+
+      - name: Checkout my changes
+        uses: actions/checkout@v4
+        with:
+          path: mine
+
+      - name: Overlay custom files
+        run: |
+          set -euo pipefail
+          overlay() {
+            dst="$1"; shift
+            for src in "$@"; do
+              if [ -f "mine/$src" ]; then
+                mkdir -p "$(dirname "$dst")"
+                cp "mine/$src" "$dst"
+                echo "OK  $src -> $dst"
+                return 0
+              fi
+            done
+            echo "THIẾU file cho $dst"; exit 1
+          }
+          A=src/activities
+          overlay src/CrossPointSettings.h src/CrossPointSettings.h
+          overlay src/custom/x4pro_runtime.h src/custom/x4pro_runtime.h
+          overlay src/util/DictionaryRegistry.cpp src/util/DictionaryRegistry.cpp
+          overlay src/vocabulary/VocabularyStore.cpp src/vocabulary/VocabularyStore.cpp
+          overlay $A/home/HomeActivity.h $A/home/HomeActivity.h
+          overlay $A/home/HomeActivity.cpp $A/home/HomeActivity.cpp
+          overlay $A/library/LibraryListActivity.cpp $A/library/LibraryListActivity.cpp
+          overlay $A/boot_sleep/SleepActivity.cpp $A/boot_sleep/SleepActivity.cpp
+          overlay $A/reader/EpubReaderActivity.cpp $A/reader/EpubReaderActivity.cpp
+          overlay $A/reader/DictionaryDefinitionActivity.cpp $A/reader/DictionaryDefinitionActivity.cpp
+
+          grep -q line_guide.cfg src/custom/x4pro_runtime.h
+          grep -q "Sparse Dots" src/custom/x4pro_runtime.h
+          grep -q "std::vector<DictionaryEntry>" src/custom/x4pro_runtime.h
+          grep -q "HalPowerManager.h" $A/home/HomeActivity.cpp
+          grep -q "renderZenixDashboard" $A/home/HomeActivity.cpp
+          grep -q "drawZenixSleepDashboardImpl" $A/boot_sleep/SleepActivity.cpp
+          grep -q "appendWordToReadingTsv" $A/reader/DictionaryDefinitionActivity.cpp
+          grep -q collectValidStems src/util/DictionaryRegistry.cpp
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio/.cache
+          key: ${{ runner.os }}-pio-x4pro-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-x4pro-
+
+      - name: Install PlatformIO
+        run: |
+          python -m pip install --upgrade pip
+          pip install platformio
+
+      - name: Build x4pro firmware
+        run: |
+          pio run -e x4pro-gh_release
+          grep -a -q line_guide.cfg .pio/build/x4pro-gh_release/firmware.bin
+
+      - name: Verify binary safety, checksum & size limit
+        env:
+          MAX_MB: ${{ inputs.max_firmware_mb || '6.0' }}
+          CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v7' }}
+        run: |
+          python3 - << 'PY'
+          import os, struct, hashlib, shutil, sys
+
+          fw_path = ".pio/build/x4pro-gh_release/firmware.bin"
+          if not os.path.isfile(fw_path):
+              sys.exit(f"ERROR: {fw_path} not found!")
+
+          with open(fw_path, "rb") as f:
+              data = f.read()
+
+          size = len(data)
+          size_mb = size / (1024 * 1024)
+          max_mb = float(os.environ.get("MAX_MB", "6.0"))
+
+          magic, seg_count, spi_mode, spi_size_freq, entry = struct.unpack("<BBBBI", data[0:8])
+          chip_id = struct.unpack("<H", data[12:14])[0]
+          hash_appended = data[23]
+
+          print(f"Size: {size:,} bytes ({size_mb:.2f} MB) / Limit: {max_mb:.2f} MB")
+          print(f"Magic={hex(magic)}, ChipID={chip_id} (expected 9=ESP32-S3), Segs={seg_count}")
+          print(f"SPI mode={spi_mode}, size_freq={hex(spi_size_freq)}, Entry={hex(entry)}")
+
+          if magic != 0xE9:
+              sys.exit("ERROR: Invalid ESP32 image magic byte!")
+          if chip_id != 9:
+              sys.exit(f"ERROR: Wrong chip ID {chip_id}; expected 9 (ESP32-S3 for X4 Pro)!")
+
+          off = 24
+          xor = 0xEF
+          for _ in range(seg_count):
+              _, slen = struct.unpack("<II", data[off:off+8])
+              off += 8
+              for b in data[off:off+slen]:
+                  xor ^= b
+              off += slen
+          pad_end = (off + 16) & ~15
+          stored_ck = data[pad_end - 1]
+          if xor != stored_ck:
+              sys.exit(f"ERROR: ESP32 XOR checksum mismatch (calc={hex(xor)}, stored={hex(stored_ck)})!")
+          print(f"XOR checksum: {hex(xor)} -> OK")
+
+          if hash_appended:
+              calc_sha = hashlib.sha256(data[:-32]).digest()
+              if calc_sha != data[-32:]:
+                  sys.exit("ERROR: Trailer SHA256 mismatch!")
+              print("Trailer SHA256 -> OK")
+
+          if size_mb > max_mb:
+              sys.exit(f"ERROR: Firmware {size_mb:.2f} MB exceeds safety limit {max_mb:.2f} MB!")
+
+          os.makedirs("dist", exist_ok=True)
+          ver = os.environ.get("CUSTOM_VERSION", "2.1.0-personal-v7")
+          out_name = "rom.bin"
+          out_path = os.path.join("dist", out_name)
+          shutil.copy2(fw_path, out_path)
+          digest = hashlib.sha256(data).hexdigest()
+          with open(out_path + ".sha256", "w", encoding="utf-8") as sf:
+              sf.write(f"{digest}  {out_name}\n")
+          print(f"PACKAGED: {out_path} (SHA256={digest})")
+          PY
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: crosspoint-x4pro-firmware
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
