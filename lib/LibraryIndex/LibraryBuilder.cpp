@@ -1089,6 +1089,25 @@ bool isLibraryBookFile(const std::string_view path) {
     if (slash == std::string_view::npos) break;
     start = slash + 1;
   }
+  if (FsHelpers::checkFileExtension(path, ".txt")) {
+    const size_t slash = path.find_last_of('/');
+    const std::string_view base = (slash == std::string_view::npos) ? path : path.substr(slash + 1);
+    auto eqCI = [](std::string_view a, const char* b) {
+      size_t i = 0;
+      for (; i < a.size() && b[i] != '\0'; ++i) {
+        char ca = a[i];
+        if (ca >= 'A' && ca <= 'Z') ca = static_cast<char>(ca - 'A' + 'a');
+        if (ca != b[i]) return false;
+      }
+      return i == a.size() && b[i] == '\0';
+    };
+    if (eqCI(base, "notice.txt") || eqCI(base, "crash_report.txt") || eqCI(base, "my clippings.txt") ||
+        eqCI(base, "license.txt") || eqCI(base, "readme.txt") || eqCI(base, "weather.txt") ||
+        eqCI(base, "weather_cfg.txt") || eqCI(base, "favorites.txt") || eqCI(base, "finished_books.txt") ||
+        eqCI(base, "x4pro_backup.txt") || eqCI(base, "highlights.txt")) {
+      return false;
+    }
+  }
   return FsHelpers::checkFileExtension(path, ".epub") || FsHelpers::checkFileExtension(path, ".txt") ||
          FsHelpers::checkFileExtension(path, ".md") || FsHelpers::hasXtcExtension(path);
 }
