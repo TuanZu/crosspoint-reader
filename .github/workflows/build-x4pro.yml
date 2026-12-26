@@ -64,6 +64,7 @@ jobs:
           overlay $A/boot_sleep/SleepActivity.cpp $A/boot_sleep/SleepActivity.cpp
           overlay $A/reader/EpubReaderActivity.cpp $A/reader/EpubReaderActivity.cpp
           overlay $A/reader/DictionaryDefinitionActivity.cpp $A/reader/DictionaryDefinitionActivity.cpp
+          overlay lib/LibraryIndex/LibraryBuilder.cpp lib/LibraryIndex/LibraryBuilder.cpp
 
           grep -q line_guide.cfg src/custom/x4pro_runtime.h
           grep -q "Sparse Dots" src/custom/x4pro_runtime.h
@@ -73,6 +74,7 @@ jobs:
           grep -q "drawZenixSleepDashboardImpl" $A/boot_sleep/SleepActivity.cpp
           grep -q "appendWordToReadingTsv" $A/reader/DictionaryDefinitionActivity.cpp
           grep -q collectValidStems src/util/DictionaryRegistry.cpp
+          grep -q "weather_cfg.txt" lib/LibraryIndex/LibraryBuilder.cpp
 
       - name: Set up Python
         uses: actions/setup-python@v5
