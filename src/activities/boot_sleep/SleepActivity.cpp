@@ -366,11 +366,6 @@ bool beginOverlayGrayPlane(GfxRenderer& renderer, const Bitmap* grayCover, const
   if (grayCover) {
     if (grayCover->rewindToData() != BmpReaderError::Ok) return false;
     renderer.clearScreen();
-  if (pageWidth <= pageHeight) {
-    drawZenixSleepDashboardImpl(renderer);
-    renderer.displayBuffer(kSleepClean);
-    return;
-  }
   } else if (!absolute) {
     renderer.clearScreen(0x00);
   }
@@ -1124,14 +1119,14 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
   char dmLabel[16] = "--/--";
   char yrLabel[12] = "";
   if (rtcOk) {
-    struct tm local {};
-    localtime_r(&nowSec, &local);
+    struct tm localTm {};
+    localtime_r(&nowSec, &localTm);
     static const char* kDays[7] = {"Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"};
-    snprintf(dayLabel, sizeof(dayLabel), "%s", kDays[local.tm_wday % 7]);
-    snprintf(dmLabel, sizeof(dmLabel), "%02d/%02d", local.tm_mday, local.tm_mon + 1);
-    snprintf(yrLabel, sizeof(yrLabel), "%04d", local.tm_year + 1900);
+    snprintf(dayLabel, sizeof(dayLabel), "%s", kDays[localTm.tm_wday % 7]);
+    snprintf(dmLabel, sizeof(dmLabel), "%02d/%02d", localTm.tm_mday, localTm.tm_mon + 1);
+    snprintf(yrLabel, sizeof(yrLabel), "%04d", localTm.tm_year + 1900);
     char updBuf[32];
-    snprintf(updBuf, sizeof(updBuf), "Cập nhật %02d:%02d", local.tm_hour, local.tm_min);
+    snprintf(updBuf, sizeof(updBuf), "Cập nhật %02d:%02d", localTm.tm_hour, localTm.tm_min);
     const int uw = renderer.getTextWidth(UI_10_FONT_ID, updBuf);
     renderer.drawText(UI_10_FONT_ID, w - 20 - uw, 14, updBuf, true);
   }
@@ -1258,6 +1253,11 @@ void SleepActivity::renderDefaultSleepScreen() const {
   const auto pageHeight = renderer.getScreenHeight();
 
   renderer.clearScreen();
+  if (pageWidth <= pageHeight) {
+    drawZenixSleepDashboardImpl(renderer);
+    renderer.displayBuffer(kSleepClean);
+    return;
+  }
   renderer.drawImage(Logo120, (pageWidth - 120) / 2, (pageHeight - 120) / 2, 120, 120);
   renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 + 70, tr(STR_CROSSPOINT), true, EpdFontFamily::BOLD);
   renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 95, tr(STR_SLEEPING));

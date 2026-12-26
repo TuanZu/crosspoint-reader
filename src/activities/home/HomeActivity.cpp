@@ -992,12 +992,12 @@ void HomeActivity::renderZenixDashboard() {
   const char* dayName = "";
   const time_t nowSec = time(nullptr);
   if (X4ProRuntime::isRtcValid(nowSec)) {
-    struct tm local {};
-    localtime_r(&nowSec, &local);
-    snprintf(clockBuf, sizeof(clockBuf), "%02d:%02d", local.tm_hour, local.tm_min);
-    snprintf(dateBuf, sizeof(dateBuf), "%02d/%02d/%04d", local.tm_mday, local.tm_mon + 1, local.tm_year + 1900);
+    struct tm localTm {};
+    localtime_r(&nowSec, &localTm);
+    snprintf(clockBuf, sizeof(clockBuf), "%02d:%02d", localTm.tm_hour, localTm.tm_min);
+    snprintf(dateBuf, sizeof(dateBuf), "%02d/%02d/%04d", localTm.tm_mday, localTm.tm_mon + 1, localTm.tm_year + 1900);
     static const char* kDays[7] = {"Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"};
-    dayName = kDays[local.tm_wday % 7];
+    dayName = kDays[localTm.tm_wday % 7];
   }
   renderer.drawText(NOTOSANS_18_FONT_ID, 16, 36, clockBuf, true, EpdFontFamily::BOLD);
   if (dayName[0] != '\0') {
@@ -1321,12 +1321,12 @@ static bool fetchOpenMeteoWeather(std::string& statusOut) {
 
   const time_t nowSec = time(nullptr);
   if (X4ProRuntime::isRtcValid(nowSec)) {
-    struct tm local {};
-    localtime_r(&nowSec, &local);
-    snprintf(w.updated, sizeof(w.updated), "%02d:%02d", local.tm_hour, local.tm_min);
+    struct tm localTm {};
+    localtime_r(&nowSec, &localTm);
+    snprintf(w.updated, sizeof(w.updated), "%02d:%02d", localTm.tm_hour, localTm.tm_min);
     static const char* kShortDay[7] = {"CN", "T2", "T3", "T4", "T5", "T6", "T7"};
-    snprintf(w.day1, sizeof(w.day1), "%s  %.0f°/%.0f°", kShortDay[(local.tm_wday + 1) % 7], dMax1, dMin1);
-    snprintf(w.day2, sizeof(w.day2), "%s  %.0f°/%.0f°", kShortDay[(local.tm_wday + 2) % 7], dMax2, dMin2);
+    snprintf(w.day1, sizeof(w.day1), "%s  %.0f°/%.0f°", kShortDay[(localTm.tm_wday + 1) % 7], dMax1, dMin1);
+    snprintf(w.day2, sizeof(w.day2), "%s  %.0f°/%.0f°", kShortDay[(localTm.tm_wday + 2) % 7], dMax2, dMin2);
   }
   w.valid = true;
   X4ProRuntime::saveCachedWeather(w);
@@ -1487,9 +1487,9 @@ void HomeActivity::renderZenixStats() {
   const bool rtcOk = X4ProRuntime::isRtcValid(nowSec);
   int todayWday = 0;
   if (rtcOk) {
-    struct tm local {};
-    localtime_r(&nowSec, &local);
-    todayWday = local.tm_wday % 7;
+    struct tm localTm {};
+    localtime_r(&nowSec, &localTm);
+    todayWday = localTm.tm_wday % 7;
   }
 
   const int barW = 44;

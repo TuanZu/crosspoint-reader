@@ -81,9 +81,9 @@ inline RuntimeState& state() {
 
 inline bool isRtcValid(time_t nowSec) {
   if (nowSec < 1767225600) return false;  // 2026-01-01 00:00:00 UTC
-  struct tm local {};
-  localtime_r(&nowSec, &local);
-  return local.tm_year >= 126;
+  struct tm localTm {};
+  localtime_r(&nowSec, &localTm);
+  return localTm.tm_year >= 126;
 }
 
 inline uint32_t currentEpochDay() {
@@ -214,10 +214,10 @@ inline bool isWarmScheduleActiveNow() {
   if (w == WarmScheduleMode::Off) return false;
   const time_t nowSec = time(nullptr);
   if (!isRtcValid(nowSec)) return false;
-  struct tm local {};
-  localtime_r(&nowSec, &local);
+  struct tm localTm {};
+  localtime_r(&nowSec, &localTm);
   const int startHour = (w == WarmScheduleMode::Evening19) ? 19 : (w == WarmScheduleMode::Evening20 ? 20 : 21);
-  return (local.tm_hour >= startHour || local.tm_hour < 6);
+  return (localTm.tm_hour >= startHour || localTm.tm_hour < 6);
 }
 
 // ---------------------------------------------------------------------------
@@ -228,10 +228,10 @@ inline void currentYearMonth(uint32_t& ymOut, uint16_t& yOut) {
   yOut = 0;
   const time_t nowSec = time(nullptr);
   if (!isRtcValid(nowSec)) return;
-  struct tm local {};
-  localtime_r(&nowSec, &local);
-  const uint32_t y = static_cast<uint32_t>(local.tm_year + 1900);
-  const uint32_t m = static_cast<uint32_t>(local.tm_mon + 1);
+  struct tm localTm {};
+  localtime_r(&nowSec, &localTm);
+  const uint32_t y = static_cast<uint32_t>(localTm.tm_year + 1900);
+  const uint32_t m = static_cast<uint32_t>(localTm.tm_mon + 1);
   yOut = static_cast<uint16_t>(y);
   ymOut = y * 100UL + m;
 }
@@ -563,6 +563,29 @@ struct WeatherLocationCfg {
   char lon[16] = "106.6297";
   bool hasSaved = false;
 };
+
+inline std::string readSmallFileText(const char* path, size_t maxBytes = 16384) {
+  HalFile f;
+  if (!Storage.openFileForRead("X4P", path, f)) return "";
+  std::string out;
+  char chunk[256];
+  size_t total = 0;
+  while (total < maxBytes) {
+    const int n = f.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
+    if (n <= 0) break;
+    out.append(chunk, static_cast<size_t>(n));
+    total += static_cast<size_t>(n);
+  }
+  f.close();
+  return out;
+}
+
+inline void writeSmallFileText(const char* path, const std::string& content) {
+  HalFile f;
+  if (!Storage.openFileForWrite("X4P", path, f)) return;
+  if (!content.empty()) f.write(reinterpret_cast<const uint8_t*>(content.data()), content.size());
+  f.close();
+}
 
 inline bool loadWeatherLocationCfg(WeatherLocationCfg& out) {
   out = WeatherLocationCfg{};
@@ -999,28 +1022,6 @@ inline const char* wmoWeatherDescVi(int code) {
 // ---------------------------------------------------------------------------
 inline constexpr char BACKUP_PATH[] = "/.crosspoint/x4pro_backup.txt";
 
-inline std::string readSmallFileText(const char* path, size_t maxBytes = 16384) {
-  HalFile f;
-  if (!Storage.openFileForRead("X4P", path, f)) return "";
-  std::string out;
-  char chunk[256];
-  size_t total = 0;
-  while (total < maxBytes) {
-    const int n = f.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
-    if (n <= 0) break;
-    out.append(chunk, static_cast<size_t>(n));
-    total += static_cast<size_t>(n);
-  }
-  f.close();
-  return out;
-}
-
-inline void writeSmallFileText(const char* path, const std::string& content) {
-  HalFile f;
-  if (!Storage.openFileForWrite("X4P", path, f)) return;
-  if (!content.empty()) f.write(reinterpret_cast<const uint8_t*>(content.data()), content.size());
-  f.close();
-}
 
 inline bool exportPersonalBackup(std::string& statusOut) {
   saveStatsAtomic();
