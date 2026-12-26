@@ -105,24 +105,42 @@ class HomeActivity final : public Activity {
 
  private:
   // Zenix-style Dashboard state (4-tab bottom bar + Stats + Vocab + More popup)
-  enum class ZenixView : uint8_t { Dashboard = 0, Stats = 1, Vocab = 2, Flashcard = 3 };
+  enum class ZenixView : uint8_t { Dashboard = 0, Stats = 1, Vocab = 2, Flashcard = 3, RecentFav = 4, Quiz = 5, Backup = 6 };
   struct VocabCard {
     std::string word;
     std::string meaning;
+    std::string ipa;
+    std::string example;
+    std::string hanviet;
   };
   bool zenixDashboardEnabled = true;
   ZenixView zenixView = ZenixView::Dashboard;
   bool zenixMoreOpen = false;
+  bool zenixFavTab = false;
+  bool zenixRecentFavOnly = false;
   int zenixTab = 0;  // 0=Library, 1=Stats, 2=Vocab, 3=More
   std::vector<VocabCard> zenixCards;
+  std::vector<std::string> zenixDecks;
+  size_t zenixDeckIdx = 0;
   size_t zenixCardIdx = 0;
   bool zenixCardBack = false;
+  int zenixQuizCorrect = 0;
+  int zenixQuizTotal = 0;
+  int zenixQuizAnswerIdx = 0;
+  int zenixQuizPicked = -1;
+  size_t zenixQuizOptions[4] = {0, 0, 0, 0};
+  std::string zenixBackupStatus;
   void loadZenixVocab();
-  void drawZenixBitmapCover(const std::string& thumbPath, int x, int y, int w, int h) const;
+  void drawZenixBitmapCover(const std::string& thumbPath, int x, int y, int w, int h,
+                            const std::string& fallbackTitle = "") const;
   void renderZenixDashboard();
   void renderZenixStats();
   void renderZenixVocab();
   void renderZenixFlashcard();
+  void renderZenixRecentFav();
+  void prepareZenixQuizQuestion();
+  void renderZenixQuiz();
+  void renderZenixBackup();
   void renderZenixMorePopup();
   void renderZenixBottomBar() const;
   bool handleZenixTouch(int tx, int ty);

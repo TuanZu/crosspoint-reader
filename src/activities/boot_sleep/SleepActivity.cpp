@@ -366,6 +366,11 @@ bool beginOverlayGrayPlane(GfxRenderer& renderer, const Bitmap* grayCover, const
   if (grayCover) {
     if (grayCover->rewindToData() != BmpReaderError::Ok) return false;
     renderer.clearScreen();
+  if (pageWidth <= pageHeight) {
+    drawZenixSleepDashboardImpl(renderer);
+    renderer.displayBuffer(kSleepClean);
+    return;
+  }
   } else if (!absolute) {
     renderer.clearScreen(0x00);
   }
@@ -989,27 +994,32 @@ void SleepActivity::renderCustomSleepScreen() const {
 // complaint), except on Metalio.
 
 namespace {
-void drawSleepProgressRing(const GfxRenderer& renderer, const int cx, const int cy, const int rad, const uint32_t pct) {
-  renderer.drawArc(rad, cx, cy, 1, 1, 2, true);
-  renderer.drawArc(rad, cx, cy, -1, 1, 2, true);
-  renderer.drawArc(rad, cx, cy, 1, -1, 2, true);
-  renderer.drawArc(rad, cx, cy, -1, -1, 2, true);
+void drawSleepProgressRing(const GfxRenderer& renderer, const int cx, const int cy, const int midR, const uint32_t pct) {
+  const int halfThick = 4;
+  for (int i = 0; i < 120; ++i) {
+    if ((i % 2) != 0) continue;
+    const float a = (-1.5707963f) + (static_cast<float>(i) / 120.0f) * 6.2831853f;
+    renderer.fillRect(cx + static_cast<int>(cosf(a) * (midR + halfThick)),
+                      cy + static_cast<int>(sinf(a) * (midR + halfThick)), 2, 2, true);
+    renderer.fillRect(cx + static_cast<int>(cosf(a) * (midR - halfThick)),
+                      cy + static_cast<int>(sinf(a) * (midR - halfThick)), 2, 2, true);
+  }
   const uint32_t clamped = std::min<uint32_t>(100, pct);
-  const int steps = static_cast<int>(clamped * 60 / 100);
+  const int steps = static_cast<int>(clamped * 160 / 100);
   for (int i = 0; i < steps; ++i) {
-    const float a0 = (-1.5707963f) + (static_cast<float>(i) / 60.0f) * 6.2831853f;
-    const float a1 = (-1.5707963f) + (static_cast<float>(i + 1) / 60.0f) * 6.2831853f;
-    for (int dr = -2; dr <= 2; ++dr) {
-      const float rr = static_cast<float>(rad + dr);
-      renderer.drawLine(cx + static_cast<int>(cosf(a0) * rr), cy + static_cast<int>(sinf(a0) * rr),
-                        cx + static_cast<int>(cosf(a1) * rr), cy + static_cast<int>(sinf(a1) * rr), true);
+    const float a = (-1.5707963f) + (static_cast<float>(i) / 160.0f) * 6.2831853f;
+    const float ca = cosf(a), sa = sinf(a);
+    for (int dr = -halfThick; dr <= halfThick; ++dr) {
+      const float rr = static_cast<float>(midR + dr);
+      renderer.fillRect(cx + static_cast<int>(ca * rr), cy + static_cast<int>(sa * rr), 2, 2, true);
     }
   }
 }
 
 uint32_t countVocabTsvWords() {
   HalFile f;
-  if (!Storage.openFileForRead("SLP", X4ProRuntime::VOCAB_TSV_PATH, f)) return 0;
+  if (!Storage.openFileForRead("SLP", X4ProRuntime::VOCAB_TSV_PATH, f) &&
+      !Storage.openFileForRead("SLP", X4ProRuntime::VOCAB_COMMON_TSV_PATH, f)) return 0;
   uint32_t count = 0;
   bool inLine = false;
   while (true) {
@@ -1027,14 +1037,86 @@ uint32_t countVocabTsvWords() {
   return count;
 }
 
+void drawSleepWrappedLines(const GfxRenderer& renderer, const int fontId, const int x, int& y, const int maxW,
+                           const std::string& text, const int maxLines, const EpdFontFamily::Style style) {
+  if (text.empty() || maxLines <= 0) return;
+  const int lh = renderer.getLineHeight(fontId) > 0 ? renderer.getLineHeight(fontId) : 20;
+  std::string line;
+  size_t i = 0;
+  int drawn = 0;
+  while (i < text.size() && drawn < maxLines) {
+    while (i < text.size() && (text[i] == ' ' || text[i] == '\t')) ++i;
+    if (i >= text.size()) break;
+    size_t j = i;
+    while (j < text.size() && text[j] != ' ' && text[j] != '\t' && text[j] != '\n') ++j;
+    const std::string word = text.substr(i, j - i);
+    const std::string candidate = line.empty() ? word : (line + " " + word);
+    if (renderer.getTextWidth(fontId, candidate.c_str(), style) <= maxW) {
+      line = candidate;
+    } else {
+      if (!line.empty()) {
+        if (drawn == maxLines - 1) {
+          const std::string trunc = renderer.truncatedText(fontId, (line + " " + word).c_str(), maxW, style);
+          renderer.drawText(fontId, x, y, trunc.c_str(), true, style);
+          y += lh + 2;
+          return;
+        }
+        renderer.drawText(fontId, x, y, line.c_str(), true, style);
+        y += lh + 2;
+        ++drawn;
+        line = word;
+      } else {
+        const std::string trunc = renderer.truncatedText(fontId, word.c_str(), maxW, style);
+        renderer.drawText(fontId, x, y, trunc.c_str(), true, style);
+        y += lh + 2;
+        ++drawn;
+        line.clear();
+      }
+    }
+    i = (j < text.size() && text[j] == '\n') ? (j + 1) : j;
+  }
+  if (!line.empty() && drawn < maxLines) {
+    const std::string trunc = renderer.truncatedText(fontId, line.c_str(), maxW, style);
+    renderer.drawText(fontId, x, y, trunc.c_str(), true, style);
+    y += lh + 2;
+  }
+}
+
+void drawSleepWeatherIcon(const GfxRenderer& renderer, const int x, const int y, const int code) {
+  // Simple high-contrast e-ink weather icon (44x36 box)
+  if (code == 0) {
+    // Clear sun
+    renderer.drawRoundedRect(x + 12, y + 8, 20, 20, 2, 10, true);
+    renderer.drawLine(x + 22, y + 1, x + 22, y + 5, true);
+    renderer.drawLine(x + 22, y + 31, x + 22, y + 35, true);
+    renderer.drawLine(x + 5, y + 18, x + 9, y + 18, true);
+    renderer.drawLine(x + 35, y + 18, x + 39, y + 18, true);
+  } else {
+    // Cloud body
+    renderer.drawRoundedRect(x + 4, y + 14, 34, 16, 2, 8, true);
+    renderer.drawRoundedRect(x + 10, y + 7, 18, 14, 2, 7, true);
+    if (code >= 51) {
+      // Rain drops
+      renderer.drawLine(x + 12, y + 32, x + 10, y + 37, true);
+      renderer.drawLine(x + 22, y + 32, x + 20, y + 37, true);
+      renderer.drawLine(x + 32, y + 32, x + 30, y + 37, true);
+    } else if (code <= 2) {
+      // Peek sun ray
+      renderer.drawLine(x + 32, y + 4, x + 36, y + 8, true);
+      renderer.drawLine(x + 26, y + 2, x + 26, y + 6, true);
+    }
+  }
+}
+
 void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
   const int w = renderer.getScreenWidth();
   const int h = renderer.getScreenHeight();
   X4ProRuntime::loadConfigs();
   X4ProRuntime::loadStats();
   const auto& st = X4ProRuntime::state();
+  const int lh10 = renderer.getLineHeight(UI_10_FONT_ID) > 0 ? renderer.getLineHeight(UI_10_FONT_ID) : 16;
+  const int lh12 = renderer.getLineHeight(UI_12_FONT_ID) > 0 ? renderer.getLineHeight(UI_12_FONT_ID) : 20;
 
-  // Top bar
   renderer.drawText(UI_10_FONT_ID, 20, 14, "CrossPoint", true);
   const time_t nowSec = time(nullptr);
   const bool rtcOk = X4ProRuntime::isRtcValid(nowSec);
@@ -1042,69 +1124,126 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
   char dmLabel[16] = "--/--";
   char yrLabel[12] = "";
   if (rtcOk) {
-    struct tm localTm {};
-    localtime_r(&nowSec, &localTm);
+    struct tm local {};
+    localtime_r(&nowSec, &local);
     static const char* kDays[7] = {"Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"};
-    snprintf(dayLabel, sizeof(dayLabel), "%s", kDays[localTm.tm_wday % 7]);
-    snprintf(dmLabel, sizeof(dmLabel), "%02d/%02d", localTm.tm_mday, localTm.tm_mon + 1);
-    snprintf(yrLabel, sizeof(yrLabel), "%04d", localTm.tm_year + 1900);
+    snprintf(dayLabel, sizeof(dayLabel), "%s", kDays[local.tm_wday % 7]);
+    snprintf(dmLabel, sizeof(dmLabel), "%02d/%02d", local.tm_mday, local.tm_mon + 1);
+    snprintf(yrLabel, sizeof(yrLabel), "%04d", local.tm_year + 1900);
     char updBuf[32];
-    snprintf(updBuf, sizeof(updBuf), "Cập nhật %02d:%02d", localTm.tm_hour, localTm.tm_min);
+    snprintf(updBuf, sizeof(updBuf), "Cập nhật %02d:%02d", local.tm_hour, local.tm_min);
     const int uw = renderer.getTextWidth(UI_10_FONT_ID, updBuf);
     renderer.drawText(UI_10_FONT_ID, w - 20 - uw, 14, updBuf, true);
   }
 
-  // Big centered date block
   if (dayLabel[0] != '\0') renderer.drawCenteredText(UI_12_FONT_ID, 56, dayLabel, true, EpdFontFamily::BOLD);
   renderer.drawCenteredText(NOTOSANS_18_FONT_ID, 84, dmLabel, true, EpdFontFamily::BOLD);
   if (yrLabel[0] != '\0') renderer.drawCenteredText(UI_12_FONT_ID, 128, yrLabel, true);
 
-  // Two side-by-side summary cards: ĐỌC SÁCH | TỪ VỰNG
-  const int cardY = 186, cardH = 112, cardW = (w - 52) / 2;
-  // Left: Reading stats card
-  renderer.drawRoundedRect(20, cardY, cardW, cardH, 1, 12, true);
+  // Optional Weather card: only rendered when real /.crosspoint/weather.txt cache exists
+  int cardY = 186;
+  X4ProRuntime::CachedWeather wx;
+  if (X4ProRuntime::loadCachedWeather(wx)) {
+    const int wxH = 122;
+    renderer.drawRoundedRect(20, 174, w - 40, wxH, 2, 12, true);
+    drawSleepWeatherIcon(renderer, 34, 188, wx.code);
+    int wy = 186;
+    const int tx = 92;
+    const int tw = w - tx - 32;
+    std::string line1 = std::string(wx.temp) + "  " + wx.desc;
+    renderer.drawText(NOTOSANS_16_FONT_ID, tx, wy, line1.c_str(), true, EpdFontFamily::BOLD);
+    wy += (renderer.getLineHeight(NOTOSANS_16_FONT_ID) > 0 ? renderer.getLineHeight(NOTOSANS_16_FONT_ID) : 24) + 2;
+    if (wx.hiLo[0] != '\0') {
+      const std::string hlShort = renderer.truncatedText(UI_10_FONT_ID, wx.hiLo, tw);
+      renderer.drawText(UI_10_FONT_ID, tx, wy, hlShort.c_str(), true);
+      wy += lh10 + 2;
+    }
+    std::string locLine = wx.city;
+    if (wx.humidity[0] != '\0') {
+      if (!locLine.empty()) locLine += " · ";
+      locLine += wx.humidity;
+    }
+    if (!locLine.empty()) {
+      const std::string locShort = renderer.truncatedText(UI_10_FONT_ID, locLine.c_str(), tw);
+      renderer.drawText(UI_10_FONT_ID, tx, wy, locShort.c_str(), true);
+    }
+    if (wx.day1[0] != '\0') renderer.drawText(UI_10_FONT_ID, 38, 174 + wxH - lh10 - 10, wx.day1, true);
+    if (wx.day2[0] != '\0') renderer.drawText(UI_10_FONT_ID, w / 2 + 12, 174 + wxH - lh10 - 10, wx.day2, true);
+    cardY = 312;
+  }
+
+  const int cardH = 126, cardW = (w - 52) / 2;
+  const int txtMaxW = cardW - 84;
+  renderer.drawRoundedRect(20, cardY, cardW, cardH, 2, 12, true);
   const uint32_t readPct = st.dailyGoalMinutes > 0 ? std::min<uint32_t>(100, st.todayMinutes * 100 / st.dailyGoalMinutes) : 0;
-  drawSleepProgressRing(renderer, 58, cardY + 50, 26, readPct);
+  drawSleepProgressRing(renderer, 58, cardY + 52, 26, readPct);
   char rpBuf[12];
   snprintf(rpBuf, sizeof(rpBuf), "%lu%%", static_cast<unsigned long>(readPct));
   const int rpw = renderer.getTextWidth(UI_10_FONT_ID, rpBuf, EpdFontFamily::BOLD);
-  renderer.drawText(UI_10_FONT_ID, 58 - rpw / 2, cardY + 42, rpBuf, true, EpdFontFamily::BOLD);
-  renderer.drawText(UI_10_FONT_ID, 32, cardY + 86, "hôm nay", true);
-  renderer.drawText(UI_10_FONT_ID, 94, cardY + 18, "ĐỌC SÁCH", true);
+  renderer.drawText(UI_10_FONT_ID, 58 - rpw / 2, cardY + 52 - lh10 / 2, rpBuf, true, EpdFontFamily::BOLD);
+  const int hnw = renderer.getTextWidth(UI_10_FONT_ID, "hôm nay");
+  renderer.drawText(UI_10_FONT_ID, 58 - hnw / 2, cardY + 90, "hôm nay", true);
+
+  int ly = cardY + 18;
+  renderer.drawText(UI_10_FONT_ID, 94, ly, "ĐỌC SÁCH", true);
+  ly += lh10 + 6;
   char rmBuf[32];
   snprintf(rmBuf, sizeof(rmBuf), "%lu/%lu phút", static_cast<unsigned long>(st.todayMinutes),
            static_cast<unsigned long>(st.dailyGoalMinutes));
-  renderer.drawText(UI_12_FONT_ID, 94, cardY + 40, rmBuf, true, EpdFontFamily::BOLD);
-  // Fixed concise label so it never clips like "12 ngày liên ..."
+  const std::string rmShort = renderer.truncatedText(UI_12_FONT_ID, rmBuf, txtMaxW, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, 94, ly, rmShort.c_str(), true, EpdFontFamily::BOLD);
+  ly += lh12 + 6;
   char stkBuf[32];
   snprintf(stkBuf, sizeof(stkBuf), "Chuỗi %lu ngày", static_cast<unsigned long>(st.streakDays));
-  renderer.drawText(UI_10_FONT_ID, 94, cardY + 68, stkBuf, true);
+  renderer.drawText(UI_10_FONT_ID, 94, ly, stkBuf, true);
 
-  // Right: Vocab card
   const int rx = 20 + cardW + 12;
   const uint32_t vCount = countVocabTsvWords();
-  renderer.drawRoundedRect(rx, cardY, cardW, cardH, 1, 12, true);
-  drawSleepProgressRing(renderer, rx + 38, cardY + 50, 26, vCount > 0 ? 100 : 0);
+  uint32_t vDue = 0, vLearned = 0;
+  X4ProRuntime::getVocabSrsSummary(vCount, vDue, vLearned);
+  const uint32_t vPct = vCount > 0 ? std::min<uint32_t>(100, vLearned * 100 / vCount) : 0;
+  renderer.drawRoundedRect(rx, cardY, cardW, cardH, 2, 12, true);
+  drawSleepProgressRing(renderer, rx + 38, cardY + 52, 26, vPct);
   char vnBuf[16];
-  snprintf(vnBuf, sizeof(vnBuf), "%lu", static_cast<unsigned long>(vCount));
+  snprintf(vnBuf, sizeof(vnBuf), "%lu", static_cast<unsigned long>(vDue));
   const int vnw = renderer.getTextWidth(UI_12_FONT_ID, vnBuf, EpdFontFamily::BOLD);
-  renderer.drawText(UI_12_FONT_ID, rx + 38 - vnw / 2, cardY + 40, vnBuf, true, EpdFontFamily::BOLD);
-  renderer.drawText(UI_10_FONT_ID, rx + 74, cardY + 18, "TỪ VỰNG", true);
-  char vlBuf[32];
-  snprintf(vlBuf, sizeof(vlBuf), "%lu từ đã lưu", static_cast<unsigned long>(vCount));
-  renderer.drawText(UI_12_FONT_ID, rx + 74, cardY + 40, vlBuf, true, EpdFontFamily::BOLD);
-  renderer.drawText(UI_10_FONT_ID, rx + 74, cardY + 68, "/Vocab/reading.tsv", true);
+  renderer.drawText(UI_12_FONT_ID, rx + 38 - vnw / 2, cardY + 52 - lh12 / 2, vnBuf, true, EpdFontFamily::BOLD);
 
-  // Currently reading book
+  int ry = cardY + 18;
+  renderer.drawText(UI_10_FONT_ID, rx + 74, ry, "TỪ VỰNG", true);
+  ry += lh10 + 6;
+  char vlBuf[32];
+  snprintf(vlBuf, sizeof(vlBuf), "%lu từ cần ôn", static_cast<unsigned long>(vDue));
+  const std::string vlShort = renderer.truncatedText(UI_12_FONT_ID, vlBuf, txtMaxW, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, rx + 74, ry, vlShort.c_str(), true, EpdFontFamily::BOLD);
+  ry += lh12 + 6;
+  char vsBuf[40];
+  snprintf(vsBuf, sizeof(vsBuf), "Đã học %lu / %lu từ", static_cast<unsigned long>(vLearned),
+           static_cast<unsigned long>(vCount));
+  const std::string vsShort = renderer.truncatedText(UI_10_FONT_ID, vsBuf, txtMaxW);
+  renderer.drawText(UI_10_FONT_ID, rx + 74, ry, vsShort.c_str(), true);
+
+  int curY = cardY + cardH + 26;
   const auto& books = RECENT_BOOKS.getBooks();
   if (!books.empty()) {
-    renderer.drawText(UI_10_FONT_ID, 24, 336, "ĐANG ĐỌC", true);
+    renderer.drawText(UI_10_FONT_ID, 24, curY, "ĐANG ĐỌC", true);
+    curY += lh10 + 6;
     const std::string tShort = renderer.truncatedText(NOTOSANS_16_FONT_ID, books.front().title.c_str(), w - 48,
                                                       EpdFontFamily::BOLD);
-    renderer.drawText(NOTOSANS_16_FONT_ID, 24, 360, tShort.c_str(), true, EpdFontFamily::BOLD);
+    renderer.drawText(NOTOSANS_16_FONT_ID, 24, curY, tShort.c_str(), true, EpdFontFamily::BOLD);
   }
 
-  // Footer prompt matching Zenix
+  // Optional real highlight quote from /.crosspoint/highlights.txt or /My Clippings.txt
+  std::string quoteTxt, quoteBook;
+  if (X4ProRuntime::loadRandomHighlightQuote(quoteTxt, quoteBook)) {
+    std::string fullQ = "\"" + quoteTxt + "\"";
+    if (!quoteBook.empty()) fullQ += " — " + quoteBook;
+    int qy = h - 194;
+    if (qy < curY + 60) qy = curY + 60;
+    renderer.drawLine(24, qy - 14, w - 24, qy - 14, true);
+    drawSleepWrappedLines(renderer, UI_12_FONT_ID, 24, qy, w - 48, fullQ, 4, EpdFontFamily::REGULAR);
+  }
+
   renderer.drawCenteredText(UI_10_FONT_ID, h - 42, "Đang ngủ · bấm nút nguồn để mở", true);
 }
 }  // namespace
@@ -1119,11 +1258,6 @@ void SleepActivity::renderDefaultSleepScreen() const {
   const auto pageHeight = renderer.getScreenHeight();
 
   renderer.clearScreen();
-  if (pageWidth <= pageHeight) {
-    drawZenixSleepDashboardImpl(renderer);
-    renderer.displayBuffer(kSleepClean);
-    return;
-  }
   renderer.drawImage(Logo120, (pageWidth - 120) / 2, (pageHeight - 120) / 2, 120, 120);
   renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 + 70, tr(STR_CROSSPOINT), true, EpdFontFamily::BOLD);
   renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 95, tr(STR_SLEEPING));

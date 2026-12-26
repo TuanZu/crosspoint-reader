@@ -289,6 +289,13 @@ void drawLineGuideOverlay(GfxRenderer& renderer, const Page& page, const int fon
       if (width <= 0) continue;
 
       switch (mode) {
+        case LineGuideMode::Double:
+          renderer.fillRect(xStart, lineY, width, 1, true);
+          if (lineY + 3 < screenH) renderer.fillRect(xStart, lineY + 3, width, 1, true);
+          break;
+        case LineGuideMode::Thick:
+          renderer.fillRect(xStart, lineY, width, 2, true);
+          break;
         case LineGuideMode::Solid:
           renderer.fillRect(xStart, lineY, width, 1, true);
           break;
@@ -3064,14 +3071,14 @@ std::string EpubReaderActivity::currentChapterTitle() const {
 }
 
 std::string EpubReaderActivity::textRowName(int row) const {
-  if (row == 5) return "Line guide";
-  if (row == 6) return "Guide offset";
-  if (row == 7) return "Vertical guide";
-  if (row == 8) return "Preset";
+  if (row == 5) return "Gạch ngang dòng";
+  if (row == 6) return "Độ lệch gạch";
+  if (row == 7) return "Đường gióng dọc";
+  if (row == 8) return "Chế độ đọc";
   if (row == 9) return "Pomodoro";
-  if (row == 10) return "Touch lock";
-  if (row == 11) return "Dictionary";
-  if (row == 12) return "Warm sched";
+  if (row == 10) return "Khóa cảm ứng";
+  if (row == 11) return "Đổi từ điển";
+  if (row == 12) return "Lịch đèn vàng";
   return row >= 0 && row < static_cast<int>(std::size(kTextRowNames)) ? I18N.get(kTextRowNames[row]) : "";
 }
 
@@ -3092,13 +3099,13 @@ std::string EpubReaderActivity::textRowValue(int row) const {
     case 6:
       return X4ProRuntime::offsetLabel(X4ProRuntime::state().guideOffsetIdx);
     case 7:
-      return X4ProRuntime::state().verticalGuide ? "On" : "Off";
+      return X4ProRuntime::state().verticalGuide ? "Bật" : "Tắt";
     case 8:
       return X4ProRuntime::presetLabel(X4ProRuntime::state().preset);
     case 9:
       return X4ProRuntime::pomodoroValueLabel();
     case 10:
-      return X4ProRuntime::state().touchLocked ? "On" : "Off";
+      return X4ProRuntime::state().touchLocked ? "Bật" : "Tắt";
     case 11:
       return X4ProRuntime::shortDictLabel();
     case 12:
@@ -3542,6 +3549,7 @@ void EpubReaderActivity::handleOverlayInput() {
         } else if (st.preset == X4ProRuntime::ReadingPreset::Night) {
           SETTINGS.focusReadingEnabled = 0;
           SETTINGS.frontlightWarmth = 75;
+          SETTINGS.saveToFile();
         } else {
           SETTINGS.focusReadingEnabled = 0;
         }

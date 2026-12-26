@@ -5,9 +5,11 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "CrossPointSettings.h"
@@ -18,11 +20,11 @@ namespace X4ProRuntime {
 // ---------------------------------------------------------------------------
 // Line Guide v3 (CrossInk / CrossPink style + Vertical Guide + Presets)
 // ---------------------------------------------------------------------------
-enum class LineGuideMode : uint8_t { Off = 0, FineDots = 1, SparseDots = 2, Dashed = 3, Solid = 4 };
+enum class LineGuideMode : uint8_t { Off = 0, FineDots = 1, SparseDots = 2, Dashed = 3, Solid = 4, Thick = 5, Double = 6 };
 enum class ReadingPreset : uint8_t { Normal = 0, Focus = 1, Night = 2 };
 enum class WarmScheduleMode : uint8_t { Off = 0, Evening19 = 1, Evening20 = 2, Evening21 = 3 };
 
-inline constexpr uint8_t LINE_GUIDE_MODE_COUNT = 5;
+inline constexpr uint8_t LINE_GUIDE_MODE_COUNT = 7;
 inline constexpr int8_t LINE_GUIDE_OFFSETS_PX[] = {0, 2, 3, 4, 6};  // index 2 (+3 px) protects Vietnamese low diacritics
 inline constexpr uint8_t LINE_GUIDE_DEFAULT_OFFSET_IDX = 2;
 inline constexpr uint8_t LINE_GUIDE_OFFSET_COUNT = 5;
@@ -32,6 +34,8 @@ inline constexpr char STATS_PATH[] = "/.crosspoint/reading_stats.json";
 inline constexpr char STATS_TMP_PATH[] = "/.crosspoint/reading_stats.json.tmp";
 inline constexpr char STATS_BAK_PATH[] = "/.crosspoint/reading_stats.json.bak";
 inline constexpr char VOCAB_TSV_PATH[] = "/Vocab/reading.tsv";
+inline constexpr char VOCAB_COMMON_TSV_PATH[] = "/Vocab/5000_common.tsv";
+inline constexpr char FINISHED_BOOKS_PATH[] = "/.crosspoint/finished_books.txt";
 inline constexpr uint32_t IDLE_CUTOFF_MS = 180000UL;  // 3 minutes idle guard
 
 struct RuntimeState {
@@ -61,6 +65,13 @@ struct RuntimeState {
   uint32_t bestStreak = 0;
   uint32_t lastEpochDay = 0;
   uint32_t weekMinutes[7] = {0, 0, 0, 0, 0, 0, 0};
+  uint32_t monthMinutes = 0;
+  uint32_t yearMinutes = 0;
+  uint32_t lastYearMonth = 0;  // e.g. 202612
+  uint16_t lastYear = 0;
+  uint16_t monthBooks = 0;
+  uint16_t yearBooks = 0;
+  uint32_t weekVocabReviews[7] = {0, 0, 0, 0, 0, 0, 0};
 };
 
 inline RuntimeState& state() {
@@ -70,9 +81,9 @@ inline RuntimeState& state() {
 
 inline bool isRtcValid(time_t nowSec) {
   if (nowSec < 1767225600) return false;  // 2026-01-01 00:00:00 UTC
-  struct tm localTm {};
-  localtime_r(&nowSec, &localTm);
-  return localTm.tm_year >= 126;
+  struct tm local {};
+  localtime_r(&nowSec, &local);
+  return local.tm_year >= 126;
 }
 
 inline uint32_t currentEpochDay() {
@@ -137,16 +148,20 @@ inline void saveWarmScheduleCfg() {
 inline const char* guideLabel(LineGuideMode m) {
   switch (m) {
     case LineGuideMode::FineDots:
-      return "Fine Dots";
+      return "Chấm mịn";
     case LineGuideMode::SparseDots:
-      return "Sparse Dots";
+      return "Chấm thưa";  // Sparse Dots
     case LineGuideMode::Dashed:
-      return "Dashed";
+      return "Gạch đứt";
     case LineGuideMode::Solid:
-      return "Solid";
+      return "Gạch liền";
+    case LineGuideMode::Thick:
+      return "Gạch dày";
+    case LineGuideMode::Double:
+      return "Gạch đôi";
     case LineGuideMode::Off:
     default:
-      return "Off";
+      return "Tắt";
   }
 }
 
@@ -170,12 +185,12 @@ inline const char* offsetLabel(uint8_t idx) {
 inline const char* presetLabel(ReadingPreset p) {
   switch (p) {
     case ReadingPreset::Focus:
-      return "Focus";
+      return "Tập trung";
     case ReadingPreset::Night:
-      return "Night";
+      return "Đêm";
     case ReadingPreset::Normal:
     default:
-      return "Normal";
+      return "Thường";
   }
 }
 
@@ -189,7 +204,7 @@ inline const char* warmSchedLabel(WarmScheduleMode w) {
       return "21-06";
     case WarmScheduleMode::Off:
     default:
-      return "Off";
+      return "Tắt";
   }
 }
 
@@ -199,17 +214,48 @@ inline bool isWarmScheduleActiveNow() {
   if (w == WarmScheduleMode::Off) return false;
   const time_t nowSec = time(nullptr);
   if (!isRtcValid(nowSec)) return false;
-  struct tm localTm {};
-  localtime_r(&nowSec, &localTm);
+  struct tm local {};
+  localtime_r(&nowSec, &local);
   const int startHour = (w == WarmScheduleMode::Evening19) ? 19 : (w == WarmScheduleMode::Evening20 ? 20 : 21);
-  return (localTm.tm_hour >= startHour || localTm.tm_hour < 6);
+  return (local.tm_hour >= startHour || local.tm_hour < 6);
 }
 
 // ---------------------------------------------------------------------------
 // Reading Stats + 180s Idle Guard + Atomic Write (.tmp -> rename + .bak)
 // ---------------------------------------------------------------------------
+inline void currentYearMonth(uint32_t& ymOut, uint16_t& yOut) {
+  ymOut = 0;
+  yOut = 0;
+  const time_t nowSec = time(nullptr);
+  if (!isRtcValid(nowSec)) return;
+  struct tm local {};
+  localtime_r(&nowSec, &local);
+  const uint32_t y = static_cast<uint32_t>(local.tm_year + 1900);
+  const uint32_t m = static_cast<uint32_t>(local.tm_mon + 1);
+  yOut = static_cast<uint16_t>(y);
+  ymOut = y * 100UL + m;
+}
+
 inline void rollDayIfNeeded(uint32_t today) {
   auto& s = state();
+  uint32_t curYm = 0;
+  uint16_t curY = 0;
+  currentYearMonth(curYm, curY);
+  if (curYm != 0 && s.lastYearMonth != curYm) {
+    if (s.lastYearMonth != 0) {
+      s.monthMinutes = 0;
+      s.monthBooks = 0;
+    }
+    s.lastYearMonth = curYm;
+  }
+  if (curY != 0 && s.lastYear != curY) {
+    if (s.lastYear != 0) {
+      s.yearMinutes = 0;
+      s.yearBooks = 0;
+    }
+    s.lastYear = curY;
+  }
+
   if (today == 0 || s.lastEpochDay == today) return;
   if (s.lastEpochDay > 0 && today > s.lastEpochDay) {
     const uint32_t gap = today - s.lastEpochDay;
@@ -220,8 +266,12 @@ inline void rollDayIfNeeded(uint32_t today) {
     }
     if (s.streakDays > s.bestStreak) s.bestStreak = s.streakDays;
     for (uint32_t step = 0; step < std::min<uint32_t>(gap, 7); ++step) {
-      for (int i = 0; i < 6; ++i) s.weekMinutes[i] = s.weekMinutes[i + 1];
+      for (int i = 0; i < 6; ++i) {
+        s.weekMinutes[i] = s.weekMinutes[i + 1];
+        s.weekVocabReviews[i] = s.weekVocabReviews[i + 1];
+      }
       s.weekMinutes[6] = 0;
+      s.weekVocabReviews[6] = 0;
     }
   }
   s.lastEpochDay = today;
@@ -231,17 +281,24 @@ inline void rollDayIfNeeded(uint32_t today) {
 
 inline void saveStatsAtomic() {
   auto& s = state();
-  char buf[256];
+  char buf[448];
   const int n = snprintf(buf, sizeof(buf),
                          "{\"d\":%lu,\"m\":%lu,\"p\":%lu,\"g\":%lu,\"st\":%lu,\"bs\":%lu,"
-                         "\"w\":[%lu,%lu,%lu,%lu,%lu,%lu,%lu]}\n",
+                         "\"w\":[%lu,%lu,%lu,%lu,%lu,%lu,%lu],"
+                         "\"mm\":%lu,\"ym\":%lu,\"ymk\":%lu,\"yk\":%u,\"mb\":%u,\"yb\":%u,\"vw\":[%lu,%lu,%lu,%lu,%lu,%lu,%lu]}\n",
                          static_cast<unsigned long>(s.lastEpochDay), static_cast<unsigned long>(s.todayMinutes),
                          static_cast<unsigned long>(s.todayPages), static_cast<unsigned long>(s.dailyGoalMinutes),
                          static_cast<unsigned long>(s.streakDays), static_cast<unsigned long>(s.bestStreak),
                          static_cast<unsigned long>(s.weekMinutes[0]), static_cast<unsigned long>(s.weekMinutes[1]),
                          static_cast<unsigned long>(s.weekMinutes[2]), static_cast<unsigned long>(s.weekMinutes[3]),
                          static_cast<unsigned long>(s.weekMinutes[4]), static_cast<unsigned long>(s.weekMinutes[5]),
-                         static_cast<unsigned long>(s.weekMinutes[6]));
+                         static_cast<unsigned long>(s.weekMinutes[6]),
+                         static_cast<unsigned long>(s.monthMinutes), static_cast<unsigned long>(s.yearMinutes),
+                         static_cast<unsigned long>(s.lastYearMonth), static_cast<unsigned>(s.lastYear), static_cast<unsigned>(s.monthBooks), static_cast<unsigned>(s.yearBooks),
+                         static_cast<unsigned long>(s.weekVocabReviews[0]), static_cast<unsigned long>(s.weekVocabReviews[1]),
+                         static_cast<unsigned long>(s.weekVocabReviews[2]), static_cast<unsigned long>(s.weekVocabReviews[3]),
+                         static_cast<unsigned long>(s.weekVocabReviews[4]), static_cast<unsigned long>(s.weekVocabReviews[5]),
+                         static_cast<unsigned long>(s.weekVocabReviews[6]));
   if (n <= 0) return;
 
   HalFile f;
@@ -266,7 +323,7 @@ inline void loadStats() {
     s.lastEpochDay = currentEpochDay();
     return;
   }
-  char buf[256];
+  char buf[448];
   const int got = f.read(reinterpret_cast<uint8_t*>(buf), sizeof(buf) - 1);
   f.close();
   if (got <= 0) return;
@@ -284,6 +341,38 @@ inline void loadStats() {
     s.bestStreak = bs;
     for (int i = 0; i < 7; ++i) s.weekMinutes[i] = w[i];
   }
+  unsigned long mm = 0, ym = 0, ymk = 0;
+  unsigned int yk = 0;
+  if (const char* pmm = strstr(buf, "\"mm\":")) {
+    if (sscanf(pmm, "\"mm\":%lu", &mm) == 1) s.monthMinutes = mm;
+  }
+  if (const char* pym = strstr(buf, "\"ym\":")) {
+    if (sscanf(pym, "\"ym\":%lu", &ym) == 1) s.yearMinutes = ym;
+  }
+  if (const char* pymk = strstr(buf, "\"ymk\":")) {
+    if (sscanf(pymk, "\"ymk\":%lu", &ymk) == 1) s.lastYearMonth = ymk;
+  }
+  if (const char* pyk = strstr(buf, "\"yk\":")) {
+    if (sscanf(pyk, "\"yk\":%u", &yk) == 1) s.lastYear = static_cast<uint16_t>(yk);
+  }
+  unsigned int mb = 0, yb = 0;
+  if (const char* pmb = strstr(buf, "\"mb\":")) {
+    if (sscanf(pmb, "\"mb\":%u", &mb) == 1) s.monthBooks = static_cast<uint16_t>(mb);
+  }
+  if (const char* pyb = strstr(buf, "\"yb\":")) {
+    if (sscanf(pyb, "\"yb\":%u", &yb) == 1) s.yearBooks = static_cast<uint16_t>(yb);
+  }
+  if (const char* pvw = strstr(buf, "\"vw\":[")) {
+    unsigned long vw[7] = {0};
+    if (sscanf(pvw, "\"vw\":[%lu,%lu,%lu,%lu,%lu,%lu,%lu]",
+               &vw[0], &vw[1], &vw[2], &vw[3], &vw[4], &vw[5], &vw[6]) == 7) {
+      for (int i = 0; i < 7; ++i) s.weekVocabReviews[i] = vw[i];
+    }
+  }
+  uint32_t wsum = 0;
+  for (int i = 0; i < 7; ++i) wsum += s.weekMinutes[i];
+  if (s.monthMinutes < wsum) s.monthMinutes = wsum;
+  if (s.yearMinutes < s.monthMinutes) s.yearMinutes = s.monthMinutes;
   rollDayIfNeeded(currentEpochDay());
 }
 
@@ -302,6 +391,8 @@ inline void recordPageActivity(uint32_t nowMs) {
         s.activeSecAccum -= 60UL;
         ++s.todayMinutes;
         ++s.weekMinutes[6];
+        ++s.monthMinutes;
+        ++s.yearMinutes;
       }
     }
   }
@@ -357,6 +448,8 @@ inline void tickPomodoro(uint32_t nowMs) {
       s.activeSecAccum -= 60UL;
       ++s.todayMinutes;
       ++s.weekMinutes[6];
+      ++s.monthMinutes;
+      ++s.yearMinutes;
     }
   }
   if (s.pomoRemainSec <= 0) {
@@ -373,7 +466,7 @@ inline void tickPomodoro(uint32_t nowMs) {
 
 inline std::string pomodoroValueLabel() {
   const auto& s = state();
-  if (s.pomoMinutes == 0) return "Off";
+  if (s.pomoMinutes == 0) return "Tắt";
   char buf[24];
   snprintf(buf, sizeof(buf), "%um", static_cast<unsigned>(s.pomoMinutes));
   return std::string(buf);
@@ -395,7 +488,7 @@ inline std::string pomodoroStatusBadge() {
 inline std::string cycleDictionary() {
   std::vector<DictionaryEntry> dicts;
   DictionaryRegistry::discover(dicts);
-  if (dicts.empty()) return "None";
+  if (dicts.empty()) return "Không có";
 
   int curIdx = -1;
   for (size_t i = 0; i < dicts.size(); ++i) {
@@ -412,7 +505,7 @@ inline std::string cycleDictionary() {
 }
 
 inline std::string shortDictLabel() {
-  if (SETTINGS.dictionaryName[0] == '\0') return "None";
+  if (SETTINGS.dictionaryName[0] == '\0') return "Không có";
   std::string s(SETTINGS.dictionaryName);
   const size_t slash = s.rfind('/');
   if (slash != std::string::npos && slash + 1 < s.size()) s = s.substr(slash + 1);
@@ -445,6 +538,576 @@ inline SrsState sm2Update(SrsState st, int quality) {
   const float q = static_cast<float>(quality);
   st.ease = std::max(1.3f, st.ease + (0.1f - (5.0f - q) * (0.08f + (5.0f - q) * 0.02f)));
   return st;
+}
+
+
+// ---------------------------------------------------------------------------
+// Optional Sleep Screen Data Helpers (real SD data only — never fake data)
+// ---------------------------------------------------------------------------
+struct CachedWeather {
+  bool valid = false;
+  char city[48] = "";
+  char temp[16] = "";
+  char desc[48] = "";
+  char hiLo[48] = "";
+  char humidity[32] = "";
+  char updated[16] = "";
+  char day1[32] = "";
+  char day2[32] = "";
+  int code = 3;
+};
+
+struct WeatherLocationCfg {
+  char city[48] = "Ho Chi Minh City";
+  char lat[16] = "10.8231";
+  char lon[16] = "106.6297";
+  bool hasSaved = false;
+};
+
+inline bool loadWeatherLocationCfg(WeatherLocationCfg& out) {
+  out = WeatherLocationCfg{};
+  const std::string data = readSmallFileText("/.crosspoint/weather_cfg.txt", 256);
+  if (data.empty()) return false;
+  std::vector<std::string> lines;
+  std::string cur;
+  for (char c : data) {
+    if (c == '\r') continue;
+    if (c == '\n') { lines.push_back(cur); cur.clear(); }
+    else cur.push_back(c);
+  }
+  if (!cur.empty()) lines.push_back(cur);
+  if (lines.size() < 3 || lines[1].empty() || lines[2].empty()) return false;
+  auto cp = [](char* dst, size_t n, const std::string& src) {
+    strncpy(dst, src.c_str(), n - 1);
+    dst[n - 1] = '\0';
+  };
+  cp(out.city, sizeof(out.city), lines[0].empty() ? "Ho Chi Minh City" : lines[0]);
+  cp(out.lat, sizeof(out.lat), lines[1]);
+  cp(out.lon, sizeof(out.lon), lines[2]);
+  out.hasSaved = true;
+  return true;
+}
+
+inline void saveWeatherLocationCfg(const WeatherLocationCfg& cfg) {
+  std::string s = std::string(cfg.city) + "\n" + cfg.lat + "\n" + cfg.lon + "\n";
+  writeSmallFileText("/.crosspoint/weather_cfg.txt", s);
+}
+
+inline bool loadCachedWeather(CachedWeather& out) {
+  out = CachedWeather{};
+  HalFile f;
+  if (!Storage.openFileForRead("X4P", "/.crosspoint/weather.txt", f)) return false;
+  char buf[512];
+  const int got = f.read(reinterpret_cast<uint8_t*>(buf), sizeof(buf) - 1);
+  f.close();
+  if (got <= 0) return false;
+  buf[got] = '\0';
+
+  std::vector<std::string> lines;
+  std::string cur;
+  for (int i = 0; i < got; ++i) {
+    const char c = buf[i];
+    if (c == '\r') continue;
+    if (c == '\n') {
+      lines.push_back(cur);
+      cur.clear();
+    } else {
+      cur.push_back(c);
+    }
+  }
+  if (!cur.empty()) lines.push_back(cur);
+  if (lines.size() < 3 || lines[1].empty()) return false;
+
+  auto cp = [](char* dst, size_t n, const std::string& src) {
+    strncpy(dst, src.c_str(), n - 1);
+    dst[n - 1] = '\0';
+  };
+  cp(out.city, sizeof(out.city), lines[0]);
+  cp(out.temp, sizeof(out.temp), lines[1]);
+  cp(out.desc, sizeof(out.desc), lines[2]);
+  if (lines.size() > 3) cp(out.hiLo, sizeof(out.hiLo), lines[3]);
+  if (lines.size() > 4) cp(out.humidity, sizeof(out.humidity), lines[4]);
+  if (lines.size() > 5) cp(out.updated, sizeof(out.updated), lines[5]);
+  if (lines.size() > 6) cp(out.day1, sizeof(out.day1), lines[6]);
+  if (lines.size() > 7) cp(out.day2, sizeof(out.day2), lines[7]);
+  if (lines.size() > 8) out.code = static_cast<int>(strtol(lines[8].c_str(), nullptr, 10));
+  out.valid = true;
+  return true;
+}
+
+inline bool loadRandomHighlightQuote(std::string& quoteOut, std::string& bookOut) {
+  quoteOut.clear();
+  bookOut.clear();
+
+  const char* paths[2] = {"/.crosspoint/highlights.txt", "/My Clippings.txt"};
+  HalFile f;
+  int foundPath = -1;
+  for (int i = 0; i < 2; ++i) {
+    if (Storage.openFileForRead("X4P", paths[i], f)) {
+      foundPath = i;
+      break;
+    }
+  }
+  if (foundPath < 0) return false;
+
+  std::string data;
+  char chunk[512];
+  size_t total = 0;
+  constexpr size_t MAX_BYTES = 16384;
+  while (total < MAX_BYTES) {
+    const int n = f.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
+    if (n <= 0) break;
+    data.append(chunk, static_cast<size_t>(n));
+    total += static_cast<size_t>(n);
+  }
+  f.close();
+  if (data.empty()) return false;
+
+  std::vector<std::pair<std::string, std::string>> quotes;
+  if (foundPath == 0) {
+    // Simple TSV format: quote \t book
+    size_t pos = 0;
+    while (pos < data.size() && quotes.size() < 40) {
+      size_t eol = data.find('\n', pos);
+      if (eol == std::string::npos) eol = data.size();
+      std::string line = data.substr(pos, eol - pos);
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      pos = eol + 1;
+      if (line.size() < 12) continue;
+      const size_t tab = line.find('\t');
+      if (tab != std::string::npos) {
+        quotes.emplace_back(line.substr(0, tab), line.substr(tab + 1));
+      } else {
+        quotes.emplace_back(line, "");
+      }
+    }
+  } else {
+    // Kindle-style My Clippings.txt separated by "=========="
+    size_t pos = 0;
+    while (pos < data.size() && quotes.size() < 40) {
+      size_t sep = data.find("==========", pos);
+      std::string block = (sep == std::string::npos) ? data.substr(pos) : data.substr(pos, sep - pos);
+      if (sep == std::string::npos) pos = data.size();
+      else pos = sep + 10;
+
+      std::vector<std::string> bl;
+      size_t bp = 0;
+      while (bp < block.size()) {
+        size_t eol = block.find('\n', bp);
+        if (eol == std::string::npos) eol = block.size();
+        std::string line = block.substr(bp, eol - bp);
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (!line.empty()) bl.push_back(line);
+        bp = eol + 1;
+      }
+      if (bl.size() >= 3) {
+        const std::string& book = bl[0];
+        const std::string& q = bl.back();
+        if (q.size() >= 18) quotes.emplace_back(q, book);
+      }
+    }
+  }
+
+  if (quotes.empty()) return false;
+  const time_t nowSec = time(nullptr);
+  const size_t idx = (nowSec > 0 ? static_cast<size_t>(nowSec / 60) : 0) % quotes.size();
+  quoteOut = quotes[idx].first;
+  bookOut = quotes[idx].second;
+  return true;
+}
+
+
+// ---------------------------------------------------------------------------
+// Persistent Book Favorites (/.crosspoint/favorites.txt)
+// ---------------------------------------------------------------------------
+inline constexpr char FAVORITES_PATH[] = "/.crosspoint/favorites.txt";
+inline constexpr char VOCAB_SRS_PATH[] = "/.crosspoint/vocab_srs.tsv";
+
+inline std::vector<std::string>& favoritesList() {
+  static std::vector<std::string> favs;
+  return favs;
+}
+
+inline bool& favoritesLoadedFlag() {
+  static bool loaded = false;
+  return loaded;
+}
+
+inline void loadFavorites() {
+  if (favoritesLoadedFlag()) return;
+  favoritesLoadedFlag() = true;
+  auto& favs = favoritesList();
+  favs.clear();
+  HalFile f;
+  if (!Storage.openFileForRead("X4P", FAVORITES_PATH, f)) return;
+  std::string data;
+  char chunk[256];
+  size_t total = 0;
+  while (total < 8192) {
+    const int n = f.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
+    if (n <= 0) break;
+    data.append(chunk, static_cast<size_t>(n));
+    total += static_cast<size_t>(n);
+  }
+  f.close();
+  size_t pos = 0;
+  while (pos < data.size()) {
+    size_t eol = data.find('\n', pos);
+    if (eol == std::string::npos) eol = data.size();
+    std::string line = data.substr(pos, eol - pos);
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (!line.empty()) favs.push_back(line);
+    pos = eol + 1;
+  }
+}
+
+inline void saveFavorites() {
+  HalFile f;
+  if (!Storage.openFileForWrite("X4P", FAVORITES_PATH, f)) return;
+  for (const auto& p : favoritesList()) {
+    if (p.empty()) continue;
+    f.write(reinterpret_cast<const uint8_t*>(p.data()), p.size());
+    const uint8_t nl = '\n';
+    f.write(&nl, 1);
+  }
+  f.close();
+}
+
+inline bool isFavoriteBook(const std::string& path) {
+  if (path.empty()) return false;
+  loadFavorites();
+  const auto& favs = favoritesList();
+  return std::find(favs.begin(), favs.end(), path) != favs.end();
+}
+
+inline bool toggleFavoriteBook(const std::string& path) {
+  if (path.empty()) return false;
+  loadFavorites();
+  auto& favs = favoritesList();
+  auto it = std::find(favs.begin(), favs.end(), path);
+  bool added = false;
+  if (it != favs.end()) {
+    favs.erase(it);
+  } else {
+    favs.push_back(path);
+    added = true;
+  }
+  saveFavorites();
+  return added;
+}
+
+// ---------------------------------------------------------------------------
+// Persistent SM-2 Vocab SRS Progress (/.crosspoint/vocab_srs.tsv)
+// Format per line: word \t reps \t intervalDays \t ease_x100 \t dueEpochDay
+// ---------------------------------------------------------------------------
+struct VocabSrsEntry {
+  std::string word;
+  int reps = 0;
+  int intervalDays = 0;
+  int easeX100 = 250;
+  uint32_t dueDay = 0;
+};
+
+inline std::vector<VocabSrsEntry>& vocabSrsList() {
+  static std::vector<VocabSrsEntry> entries;
+  return entries;
+}
+
+inline bool& vocabSrsLoadedFlag() {
+  static bool loaded = false;
+  return loaded;
+}
+
+inline void loadVocabSrs() {
+  if (vocabSrsLoadedFlag()) return;
+  vocabSrsLoadedFlag() = true;
+  auto& entries = vocabSrsList();
+  entries.clear();
+  HalFile f;
+  if (!Storage.openFileForRead("X4P", VOCAB_SRS_PATH, f)) return;
+  std::string data;
+  char chunk[512];
+  size_t total = 0;
+  while (total < 16384) {
+    const int n = f.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
+    if (n <= 0) break;
+    data.append(chunk, static_cast<size_t>(n));
+    total += static_cast<size_t>(n);
+  }
+  f.close();
+  size_t pos = 0;
+  while (pos < data.size()) {
+    size_t eol = data.find('\n', pos);
+    if (eol == std::string::npos) eol = data.size();
+    std::string line = data.substr(pos, eol - pos);
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    pos = eol + 1;
+    const size_t t1 = line.find('\t');
+    if (t1 == std::string::npos || t1 == 0) continue;
+    VocabSrsEntry e;
+    e.word = line.substr(0, t1);
+    unsigned long due = 0;
+    if (sscanf(line.c_str() + t1 + 1, "%d\t%d\t%d\t%lu", &e.reps, &e.intervalDays, &e.easeX100, &due) >= 3) {
+      e.dueDay = static_cast<uint32_t>(due);
+      entries.push_back(e);
+    }
+  }
+}
+
+inline void saveVocabSrs() {
+  HalFile f;
+  if (!Storage.openFileForWrite("X4P", VOCAB_SRS_PATH, f)) return;
+  char tail[64];
+  for (const auto& e : vocabSrsList()) {
+    if (e.word.empty()) continue;
+    f.write(reinterpret_cast<const uint8_t*>(e.word.data()), e.word.size());
+    const int n = snprintf(tail, sizeof(tail), "\t%d\t%d\t%d\t%lu\n", e.reps, e.intervalDays, e.easeX100,
+                           static_cast<unsigned long>(e.dueDay));
+    if (n > 0) f.write(reinterpret_cast<const uint8_t*>(tail), static_cast<size_t>(n));
+  }
+  f.close();
+}
+
+inline void recordVocabReview(const std::string& word, int quality) {
+  if (word.empty()) return;
+  loadVocabSrs();
+  auto& entries = vocabSrsList();
+  VocabSrsEntry* found = nullptr;
+  for (auto& e : entries) {
+    if (e.word == word) {
+      found = &e;
+      break;
+    }
+  }
+  if (!found) {
+    VocabSrsEntry e;
+    e.word = word;
+    entries.push_back(e);
+    found = &entries.back();
+  }
+  SrsState st;
+  st.reps = found->reps;
+  st.intervalDays = found->intervalDays;
+  st.ease = static_cast<float>(found->easeX100) / 100.0f;
+  st = sm2Update(st, quality);
+  found->reps = st.reps;
+  found->intervalDays = st.intervalDays;
+  found->easeX100 = static_cast<int>(st.ease * 100.0f + 0.5f);
+  const uint32_t today = currentEpochDay();
+  found->dueDay = (quality < 3) ? today : (today + static_cast<uint32_t>(std::max(1, st.intervalDays)));
+  loadStats();
+  rollDayIfNeeded(currentEpochDay());
+  ++state().weekVocabReviews[6];
+  saveStatsAtomic();
+  saveVocabSrs();
+}
+
+inline void getVocabSrsSummary(uint32_t totalWords, uint32_t& dueOut, uint32_t& learnedOut) {
+  loadVocabSrs();
+  const uint32_t today = currentEpochDay();
+  uint32_t learned = 0;
+  uint32_t notDue = 0;
+  for (const auto& e : vocabSrsList()) {
+    if (e.reps > 0) ++learned;
+    if (today > 0 && e.dueDay > today) ++notDue;
+  }
+  learnedOut = std::min(learned, totalWords);
+  dueOut = (totalWords > notDue) ? (totalWords - notDue) : 0;
+}
+
+
+// ---------------------------------------------------------------------------
+// Deduplicated Finished-Book Tracker (/.crosspoint/finished_books.txt)
+// ---------------------------------------------------------------------------
+inline void recordBookFinished(const std::string& path) {
+  if (path.empty()) return;
+  loadStats();
+  auto& s = state();
+  uint32_t curYm = 0;
+  uint16_t curY = 0;
+  currentYearMonth(curYm, curY);
+
+  std::string data;
+  HalFile rf;
+  if (Storage.openFileForRead("X4P", FINISHED_BOOKS_PATH, rf)) {
+    char chunk[256];
+    size_t total = 0;
+    while (total < 8192) {
+      const int n = rf.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
+      if (n <= 0) break;
+      data.append(chunk, static_cast<size_t>(n));
+      total += static_cast<size_t>(n);
+    }
+    rf.close();
+  }
+  if (data.find(path) != std::string::npos) return;
+
+  HalFile wf;
+  if (Storage.openFileForWrite("X4P", FINISHED_BOOKS_PATH, wf)) {
+    if (!data.empty()) wf.write(reinterpret_cast<const uint8_t*>(data.data()), data.size());
+    wf.write(reinterpret_cast<const uint8_t*>(path.data()), path.size());
+    const uint8_t nl = '\n';
+    wf.write(&nl, 1);
+    wf.close();
+  }
+  ++s.monthBooks;
+  ++s.yearBooks;
+  if (curYm != 0) s.lastYearMonth = curYm;
+  if (curY != 0) s.lastYear = curY;
+  saveStatsAtomic();
+}
+
+inline void saveCachedWeather(const CachedWeather& w) {
+  HalFile f;
+  if (!Storage.openFileForWrite("X4P", "/.crosspoint/weather.txt", f)) return;
+  auto wr = [&](const char* s) {
+    if (s && s[0] != '\0') f.write(reinterpret_cast<const uint8_t*>(s), strlen(s));
+    const uint8_t nl = '\n';
+    f.write(&nl, 1);
+  };
+  wr(w.city);
+  wr(w.temp);
+  wr(w.desc);
+  wr(w.hiLo);
+  wr(w.humidity);
+  wr(w.updated);
+  wr(w.day1);
+  wr(w.day2);
+  char cb[16];
+  snprintf(cb, sizeof(cb), "%d", w.code);
+  wr(cb);
+  f.close();
+}
+
+inline const char* wmoWeatherDescVi(int code) {
+  if (code == 0) return "Trời quang";
+  if (code == 1 || code == 2) return "Ít mây";
+  if (code == 3) return "Nhiều mây";
+  if (code == 45 || code == 48) return "Sương mù";
+  if (code >= 51 && code <= 57) return "Mưa phùn";
+  if (code >= 61 && code <= 67) return "Có mưa";
+  if (code >= 71 && code <= 77) return "Có tuyết";
+  if (code >= 80 && code <= 82) return "Mưa rào";
+  if (code >= 95) return "Giông bão";
+  return "Có mây";
+}
+
+
+// ---------------------------------------------------------------------------
+// Single-File Personal Backup & Restore (/.crosspoint/x4pro_backup.txt)
+// Never includes Wi-Fi passwords or credentials.
+// ---------------------------------------------------------------------------
+inline constexpr char BACKUP_PATH[] = "/.crosspoint/x4pro_backup.txt";
+
+inline std::string readSmallFileText(const char* path, size_t maxBytes = 16384) {
+  HalFile f;
+  if (!Storage.openFileForRead("X4P", path, f)) return "";
+  std::string out;
+  char chunk[256];
+  size_t total = 0;
+  while (total < maxBytes) {
+    const int n = f.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
+    if (n <= 0) break;
+    out.append(chunk, static_cast<size_t>(n));
+    total += static_cast<size_t>(n);
+  }
+  f.close();
+  return out;
+}
+
+inline void writeSmallFileText(const char* path, const std::string& content) {
+  HalFile f;
+  if (!Storage.openFileForWrite("X4P", path, f)) return;
+  if (!content.empty()) f.write(reinterpret_cast<const uint8_t*>(content.data()), content.size());
+  f.close();
+}
+
+inline bool exportPersonalBackup(std::string& statusOut) {
+  saveStatsAtomic();
+  saveFavorites();
+  saveVocabSrs();
+  const auto& s = state();
+
+  HalFile f;
+  if (!Storage.openFileForWrite("X4P", BACKUP_PATH, f)) {
+    statusOut = "Không ghi được file sao lưu";
+    return false;
+  }
+  auto wr = [&](const std::string& str) {
+    if (!str.empty()) f.write(reinterpret_cast<const uint8_t*>(str.data()), str.size());
+  };
+  auto wrSection = [&](const char* tag, const std::string& body) {
+    wr(std::string("[") + tag + "]\n");
+    wr(body);
+    if (body.empty() || body.back() != '\n') wr("\n");
+    wr("[END]\n");
+  };
+
+  wr("# X4PRO_PERSONAL_BACKUP_V1 (no wifi passwords)\n");
+  char cfgBuf[64];
+  snprintf(cfgBuf, sizeof(cfgBuf), "%u,%u,%u,%u,%u\n", static_cast<unsigned>(s.guideMode),
+           static_cast<unsigned>(s.guideOffsetIdx), static_cast<unsigned>(s.verticalGuide ? 1 : 0),
+           static_cast<unsigned>(s.preset), static_cast<unsigned>(s.warmSched));
+  wrSection("CFG", cfgBuf);
+  wrSection("STATS", readSmallFileText(STATS_PATH, 1024));
+  wrSection("FAVS", readSmallFileText(FAVORITES_PATH, 8192));
+  wrSection("FINISHED", readSmallFileText(FINISHED_BOOKS_PATH, 8192));
+  wrSection("SRS", readSmallFileText(VOCAB_SRS_PATH, 16384));
+  f.close();
+  statusOut = "Đã sao lưu /.crosspoint/x4pro_backup.txt";
+  return true;
+}
+
+inline bool importPersonalBackup(std::string& statusOut) {
+  const std::string data = readSmallFileText(BACKUP_PATH, 49152);
+  if (data.empty()) {
+    statusOut = "Không tìm thấy x4pro_backup.txt";
+    return false;
+  }
+  auto extract = [&](const char* tag) -> std::string {
+    const std::string head = std::string("[") + tag + "]\n";
+    const size_t p1 = data.find(head);
+    if (p1 == std::string::npos) return "";
+    const size_t start = p1 + head.size();
+    const size_t p2 = data.find("[END]\n", start);
+    if (p2 == std::string::npos) return "";
+    return data.substr(start, p2 - start);
+  };
+
+  const std::string cfg = extract("CFG");
+  unsigned gm = 0, go = 2, vg = 0, pr = 0, ws = 0;
+  if (!cfg.empty() && sscanf(cfg.c_str(), "%u,%u,%u,%u,%u", &gm, &go, &vg, &pr, &ws) == 5) {
+    auto& s = state();
+    if (gm < LINE_GUIDE_MODE_COUNT) s.guideMode = static_cast<LineGuideMode>(gm);
+    if (go < LINE_GUIDE_OFFSET_COUNT) s.guideOffsetIdx = static_cast<uint8_t>(go);
+    s.verticalGuide = (vg == 1);
+    if (pr <= 2) s.preset = static_cast<ReadingPreset>(pr);
+    if (ws <= 3) s.warmSched = static_cast<WarmScheduleMode>(ws);
+    saveLineGuideCfg();
+    saveWarmScheduleCfg();
+  }
+  const std::string st = extract("STATS");
+  if (!st.empty()) {
+    writeSmallFileText(STATS_PATH, st);
+    state().statsLoaded = false;
+    loadStats();
+  }
+  const std::string fav = extract("FAVS");
+  if (!fav.empty()) {
+    writeSmallFileText(FAVORITES_PATH, fav);
+    favoritesLoadedFlag() = false;
+    loadFavorites();
+  }
+  const std::string fin = extract("FINISHED");
+  if (!fin.empty()) writeSmallFileText(FINISHED_BOOKS_PATH, fin);
+  const std::string srs = extract("SRS");
+  if (!srs.empty()) {
+    writeSmallFileText(VOCAB_SRS_PATH, srs);
+    vocabSrsLoadedFlag() = false;
+    loadVocabSrs();
+  }
+  statusOut = "Đã khôi phục dữ liệu cá nhân";
+  return true;
 }
 
 }  // namespace X4ProRuntime
