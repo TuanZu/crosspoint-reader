@@ -1416,6 +1416,7 @@ void HomeActivity::renderZenixStats() {
 
   const int lh10 = zenixLineH(renderer, UI_10_FONT_ID);
   const int lh12 = zenixLineH(renderer, UI_12_FONT_ID);
+  const int lh14 = zenixLineH(renderer, NOTOSANS_14_FONT_ID);
   const int lh16 = zenixLineH(renderer, NOTOSANS_16_FONT_ID);
   int sy = 76;
   renderer.drawText(UI_10_FONT_ID, 162, sy, "HÔM NAY", true);
