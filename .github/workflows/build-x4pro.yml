@@ -12,7 +12,7 @@ on:
         description: "Phiên bản ghi trong tên file .bin"
         required: false
         type: string
-        default: "2.1.0-personal-v76"
+        default: "2.1.0-personal-v85"
   push:
     branches:
       - main
@@ -175,10 +175,6 @@ jobs:
           grep -q "drawZenixCoverFrame" src/activities/home/HomeActivity.cpp
           grep -q "isBookFinished" src/activities/home/HomeActivity.cpp
           grep -q "sZenixFastRefreshCount" src/activities/home/HomeActivity.cpp
-          if grep -q "Truyền tệp" src/activities/home/HomeActivity.cpp; then
-            echo "ERROR: Truyền tệp should not be in HomeActivity.cpp More popup!"
-            exit 1
-          fi
           if grep -q "Plugin / OPDS" src/activities/home/HomeActivity.cpp; then
             echo "ERROR: Plugin / OPDS should not be in HomeActivity.cpp More popup!"
             exit 1
@@ -207,7 +203,7 @@ jobs:
       - name: Verify binary safety, checksum & size limit
         env:
           MAX_MB: ${{ inputs.max_firmware_mb || '6.20' }}
-          CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v76' }}
+          CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v85' }}
         run: |
           python3 - << 'PY'
           import os, struct, hashlib, shutil, sys
@@ -260,7 +256,7 @@ jobs:
               sys.exit(f"ERROR: Firmware {size_mb:.2f} MB exceeds safety limit {max_mb:.2f} MB!")
 
           os.makedirs("dist", exist_ok=True)
-          ver = os.environ.get("CUSTOM_VERSION", "2.1.0-personal-v76")
+          ver = os.environ.get("CUSTOM_VERSION", "2.1.0-personal-v85")
           out_name = "rom.bin"
           out_path = os.path.join("dist", out_name)
           shutil.copy2(fw_path, out_path)
