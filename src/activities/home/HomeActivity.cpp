@@ -394,6 +394,11 @@ void HomeActivity::freeCoverBuffer() {
   coverBufferStored = false;
 }
 
+// Forward declarations & early statics for Zenix Home loop/render
+static bool gZenixDictHistOpen = false;
+extern int gZenixPickIdx[2];
+static void drawZenixHeartToggle(const GfxRenderer& renderer, const int x, const int y, const bool filled);
+
 // Zenix long-press book action card state (zero HomeActivity.h change)
 static bool gZenixBookMenuOpen = false;
 static std::string gZenixBookMenuPath;
@@ -603,7 +608,6 @@ void HomeActivity::loop() {
 }
 
 static std::string gZenixToast;
-static bool gZenixDictHistOpen = false;
 static uint32_t gZenixToastUntilMs = 0;
 
 static inline int zenixLineH(const GfxRenderer& renderer, const int fontId) {
