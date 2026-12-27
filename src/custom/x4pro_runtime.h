@@ -1313,4 +1313,33 @@ inline void logBatteryEvent(int percent, const char* tag) {
   writeSmallFileText(BATTERY_LOG_PATH, existing);
 }
 
+
+// Lightweight cached reading progress for Zenix Sleep screen bar (0..100)
+inline int& cachedLastBookPct() {
+  static int v = -1;
+  return v;
+}
+inline void setLastBookProgress(int pct) {
+  pct = std::clamp(pct, 0, 100);
+  if (cachedLastBookPct() == pct) return;
+  cachedLastBookPct() = pct;
+  HalFile f;
+  if (Storage.openFileForWrite("X4P", "/.crosspoint/last_book_pct.txt", f)) {
+    const uint8_t b = static_cast<uint8_t>(pct);
+    f.write(&b, 1);
+    f.close();
+  }
+}
+inline int getLastBookProgress() {
+  if (cachedLastBookPct() >= 0) return cachedLastBookPct();
+  cachedLastBookPct() = 0;
+  HalFile f;
+  if (Storage.openFileForRead("X4P", "/.crosspoint/last_book_pct.txt", f)) {
+    const int v = f.read();
+    if (v >= 0 && v <= 100) cachedLastBookPct() = v;
+    f.close();
+  }
+  return cachedLastBookPct();
+}
+
 }  // namespace X4ProRuntime
