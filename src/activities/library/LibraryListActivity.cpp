@@ -543,26 +543,6 @@ bool LibraryListActivity::deleteEligible() const { return !groupsCollapsed && (!
 
 void LibraryListActivity::onRowLongPress(const int index) {
   if (genreView()) return;
-  if (genreView()) {
-    if (selectedGenre < 0) {
-      if (entry < 0 || entry >= static_cast<int>(genreNames.size())) return false;
-      title = genreNames[entry];
-      char cbuf[32];
-      snprintf(cbuf, sizeof(cbuf), "%u cuốn", static_cast<unsigned>(genreCounts[entry]));
-      author = cbuf;
-      if (fileName) *fileName = "folder/";
-      return true;
-    }
-    if (entry < 0 || entry >= static_cast<int>(genreBookOrdinals.size()) || !index.isOpen()) return false;
-    library::ClixRecord record{};
-    if (index.readRecord(genreBookOrdinals[entry], record)) {
-      if (!index.readAuthor(record, author)) author.clear();
-      if (!index.readTitle(record, title) || title.empty()) index.readName(record, title);
-      if (fileName) index.readName(record, *fileName);
-    }
-    if (title.empty()) title = tr(STR_LIBRARY_UNKNOWN_TITLE);
-    return true;
-  }
   if (folderView()) {
     if (index < 0 || index >= static_cast<int>(folderEntries.size())) return;
     // Folders are never deleted from here: a hold opens them like a tap.
@@ -1279,6 +1259,26 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
   title.clear();
   author.clear();
   if (fileName) fileName->clear();
+  if (genreView()) {
+    if (selectedGenre < 0) {
+      if (entry < 0 || entry >= static_cast<int>(genreNames.size())) return false;
+      title = genreNames[entry];
+      char cbuf[32];
+      snprintf(cbuf, sizeof(cbuf), "%u cuốn", static_cast<unsigned>(genreCounts[entry]));
+      author = cbuf;
+      if (fileName) *fileName = "folder/";
+      return true;
+    }
+    if (entry < 0 || entry >= static_cast<int>(genreBookOrdinals.size()) || !index.isOpen()) return false;
+    library::ClixRecord record{};
+    if (index.readRecord(genreBookOrdinals[entry], record)) {
+      if (!index.readAuthor(record, author)) author.clear();
+      if (!index.readTitle(record, title) || title.empty()) index.readName(record, title);
+      if (fileName) index.readName(record, *fileName);
+    }
+    if (title.empty()) title = tr(STR_LIBRARY_UNKNOWN_TITLE);
+    return true;
+  }
   if (folderView()) {
     if (entry < 0 || entry >= static_cast<int>(folderEntries.size())) return false;
     const std::string& name = folderEntries[entry];
