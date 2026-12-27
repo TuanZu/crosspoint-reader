@@ -328,14 +328,25 @@ void SettingsActivity::toggleSelectedSetting() {
     const auto enumLabels = setting.enumLabels();
     if (enumLabels.size() > 2) {
       const auto valuePtr = setting.valuePtr;
-      optionPopup.show(setting.nameId, enumLabels.data(), static_cast<int>(enumLabels.size()), currentValue,
-                       [this, valuePtr, sleepScreenChanged, quickResumeTimeoutChanged](int idx) {
-                         SETTINGS.*valuePtr = idx;
-                         syncQuickResumeTimeoutForSleepScreen(sleepScreenChanged, quickResumeTimeoutChanged);
-                         SETTINGS.saveToFile();
-                         rebuildSettings();
-                         applyUiSettingChange(valuePtr);
-                       });
+      auto onSelect = [this, valuePtr, sleepScreenChanged, quickResumeTimeoutChanged](int idx) {
+        SETTINGS.*valuePtr = idx;
+        syncQuickResumeTimeoutForSleepScreen(sleepScreenChanged, quickResumeTimeoutChanged);
+        SETTINGS.saveToFile();
+        rebuildSettings();
+        applyUiSettingChange(valuePtr);
+      };
+      if (valuePtr == &CrossPointSettings::uiTheme) {
+        std::vector<std::string> themeLabels;
+        themeLabels.reserve(enumLabels.size() + 1);
+        for (const StrId id : enumLabels) {
+          themeLabels.emplace_back(I18N.get(id));
+        }
+        themeLabels.emplace_back("Zenix");
+        optionPopup.show(setting.nameId, std::move(themeLabels), currentValue, std::move(onSelect));
+      } else {
+        optionPopup.show(setting.nameId, enumLabels.data(), static_cast<int>(enumLabels.size()), currentValue,
+                         std::move(onSelect));
+      }
       requestUpdate();
       return;
     }
@@ -717,6 +728,9 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
     // Guard like the valueGetter branch below: a corrupt/migrated settings
     // byte must not index past the enum table.
     const uint8_t value = SETTINGS.*(setting.valuePtr);
+    if (setting.valuePtr == &CrossPointSettings::uiTheme && value == CrossPointSettings::UI_THEME::ZENIX) {
+      return "Zenix";
+    }
     const auto enumLabels = setting.enumLabels();
     if (value >= enumLabels.size()) return "";
     return I18N.get(enumLabels[value]);

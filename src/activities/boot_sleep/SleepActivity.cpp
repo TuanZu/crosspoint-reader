@@ -26,6 +26,7 @@
 
 #include "CrossPointSettings.h"
 #include "RecentBooksStore.h"
+#include <HalPowerManager.h>
 #include "custom/x4pro_runtime.h"
 #include <cmath>
 #include <cstdio>
@@ -841,6 +842,7 @@ bool tryRenderRandomBookCover(const std::function<void(const Bitmap&)>& renderFn
 
 void SleepActivity::onEnter() {
   Activity::onEnter();
+  X4ProRuntime::logBatteryEvent(powerManager.getBatteryPercentage(), "SLEEP");
 
   const bool renderQuickResume =
       SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME ||
@@ -861,6 +863,18 @@ void SleepActivity::onEnter() {
   // per-render polarity resolution), so clear any inversion left over from a
   // night-mode reader render.
   display.setInverted(false);
+
+  if (SETTINGS.uiTheme == CrossPointSettings::UI_THEME::ZENIX) {
+    if (APP_STATE.lastSleepFromReader) {
+      ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
+      GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
+      renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+    } else {
+      GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
+    }
+    if (gpio.isUsbConnected()) display.refreshVcom();
+    return renderDefaultSleepScreen();
+  }
 
   const uint8_t sleepScreen = SETTINGS.sleepScreen;
   if (sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::TRANSPARENT_CUSTOM ||
@@ -1215,8 +1229,8 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
   char vsBuf[40];
   snprintf(vsBuf, sizeof(vsBuf), "Đã học %lu / %lu từ", static_cast<unsigned long>(vLearned),
            static_cast<unsigned long>(vCount));
-  const std::string vsShort = renderer.truncatedText(UI_10_FONT_ID, vsBuf, txtMaxW);
-  renderer.drawText(UI_10_FONT_ID, rx + 74, ry, vsShort.c_str(), true);
+  const std::string vsShort = renderer.truncatedText(UI_10_FONT_ID, vsBuf, cardW - 28);
+  renderer.drawText(UI_10_FONT_ID, rx + 14, cardY + cardH - lh10 - 12, vsShort.c_str(), true);
 
   int curY = cardY + cardH + 26;
   const auto& books = RECENT_BOOKS.getBooks();
@@ -1253,7 +1267,7 @@ void SleepActivity::renderDefaultSleepScreen() const {
   const auto pageHeight = renderer.getScreenHeight();
 
   renderer.clearScreen();
-  if (pageWidth <= pageHeight) {
+  if (pageWidth <= pageHeight && SETTINGS.uiTheme == CrossPointSettings::UI_THEME::ZENIX) {
     drawZenixSleepDashboardImpl(renderer);
     renderer.displayBuffer(kSleepClean);
     return;

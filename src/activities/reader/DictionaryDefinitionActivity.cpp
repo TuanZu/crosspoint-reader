@@ -502,6 +502,7 @@ void DictionaryDefinitionActivity::navigateDefinition(const bool back) {
     previous.selectionPage = content.selectionPage;
     previous.selection = content.selection;
     previous.styled = styled;
+    X4ProRuntime::recordDictHistory(!next.headword.empty() ? next.headword : lookup->query);
   }
   lookup->pendingWord.clear();
   content = std::move(next);

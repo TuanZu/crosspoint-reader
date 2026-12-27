@@ -32,6 +32,12 @@ inline constexpr char LINE_GUIDE_CFG_PATH[] = "/.crosspoint/line_guide.cfg";
 inline constexpr char WARM_SCHED_CFG_PATH[] = "/.crosspoint/frontlight_sched.cfg";
 inline constexpr char STATS_PATH[] = "/.crosspoint/reading_stats.json";
 inline constexpr char STATS_TMP_PATH[] = "/.crosspoint/reading_stats.json.tmp";
+inline constexpr char DICT_HISTORY_PATH[] = "/.crosspoint/dict_history.tsv";
+inline constexpr char DICT_HISTORY_TMP_PATH[] = "/.crosspoint/dict_history.tsv.tmp";
+inline constexpr char DICT_HISTORY_BAK_PATH[] = "/.crosspoint/dict_history.tsv.bak";
+inline constexpr size_t DICT_HISTORY_MAX_ITEMS = 100;
+inline constexpr char BATTERY_LOG_PATH[] = "/.crosspoint/battery_log.tsv";
+inline constexpr size_t BATTERY_LOG_MAX_BYTES = 16384;
 inline constexpr char STATS_BAK_PATH[] = "/.crosspoint/reading_stats.json.bak";
 inline constexpr char VOCAB_TSV_PATH[] = "/Vocab/reading.tsv";
 inline constexpr char VOCAB_COMMON_TSV_PATH[] = "/Vocab/5000_common.tsv";
@@ -384,8 +390,8 @@ inline void recordPageActivity(uint32_t nowMs) {
 
   if (s.lastActivityMs != 0 && nowMs > s.lastActivityMs) {
     const uint32_t deltaMs = nowMs - s.lastActivityMs;
-    // Idle guard: ignore gaps longer than 3 minutes unless Pomodoro is actively running
-    if (deltaMs <= IDLE_CUTOFF_MS || (s.pomoRunning && !s.pomoInBreak)) {
+    // Idle guard: ignore gaps longer than 3 minutes (never count away/idle time)
+    if (deltaMs <= IDLE_CUTOFF_MS) {
       s.activeSecAccum += deltaMs / 1000UL;
       while (s.activeSecAccum >= 60UL) {
         s.activeSecAccum -= 60UL;
@@ -441,22 +447,10 @@ inline void tickPomodoro(uint32_t nowMs) {
   s.pomoLastTickMs += elapsedSec * 1000UL;
 
   s.pomoRemainSec -= static_cast<int32_t>(elapsedSec);
-  if (!s.pomoInBreak) {
-    loadStats();
-    s.activeSecAccum += elapsedSec;
-    while (s.activeSecAccum >= 60UL) {
-      s.activeSecAccum -= 60UL;
-      ++s.todayMinutes;
-      ++s.weekMinutes[6];
-      ++s.monthMinutes;
-      ++s.yearMinutes;
-    }
-  }
   if (s.pomoRemainSec <= 0) {
     if (!s.pomoInBreak) {
       s.pomoInBreak = true;
       s.pomoRemainSec = 5 * 60;  // 5-minute break
-      saveStatsAtomic();
     } else {
       s.pomoInBreak = false;
       s.pomoRemainSec = static_cast<int32_t>(s.pomoMinutes) * 60;
@@ -525,14 +519,16 @@ struct SrsState {
 inline SrsState sm2Update(SrsState st, int quality) {
   if (quality < 3) {
     st.reps = 0;
-    st.intervalDays = 1;
+    st.intervalDays = 0;
   } else {
-    if (st.reps == 0)
-      st.intervalDays = 1;
-    else if (st.reps == 1)
-      st.intervalDays = 6;
-    else
-      st.intervalDays = static_cast<int>(st.intervalDays * st.ease + 0.5f);
+    if (st.reps == 0) {
+      st.intervalDays = (quality >= 5) ? 6 : ((quality == 4) ? 3 : 1);
+    } else if (st.reps == 1) {
+      st.intervalDays = (quality >= 5) ? 10 : ((quality == 4) ? 6 : 3);
+    } else {
+      const float mult = (quality >= 5) ? (st.ease * 1.3f) : ((quality == 4) ? st.ease : 1.2f);
+      st.intervalDays = std::max(st.intervalDays + 1, static_cast<int>(st.intervalDays * mult + 0.5f));
+    }
     ++st.reps;
   }
   const float q = static_cast<float>(quality);
@@ -938,6 +934,38 @@ inline void getVocabSrsSummary(uint32_t totalWords, uint32_t& dueOut, uint32_t& 
   dueOut = (totalWords > notDue) ? (totalWords - notDue) : 0;
 }
 
+inline const VocabSrsEntry* findVocabSrsEntry(const std::string& word) {
+  loadVocabSrs();
+  for (const auto& e : vocabSrsList()) {
+    if (e.word == word) return &e;
+  }
+  return nullptr;
+}
+
+inline bool isVocabWordLearned(const std::string& word) {
+  const VocabSrsEntry* e = findVocabSrsEntry(word);
+  return e != nullptr && e->reps > 0;
+}
+
+inline bool isVocabWordDue(const std::string& word) {
+  const VocabSrsEntry* e = findVocabSrsEntry(word);
+  if (!e) return true;
+  const uint32_t today = currentEpochDay();
+  return (today == 0) || (e->dueDay <= today);
+}
+
+inline int previewVocabIntervalDays(const std::string& word, int quality) {
+  if (quality < 3) return 0;
+  const VocabSrsEntry* e = findVocabSrsEntry(word);
+  SrsState st;
+  if (e) {
+    st.reps = e->reps;
+    st.intervalDays = e->intervalDays;
+    st.ease = static_cast<float>(e->easeX100) / 100.0f;
+  }
+  return std::max(1, sm2Update(st, quality).intervalDays);
+}
+
 
 // ---------------------------------------------------------------------------
 // Deduplicated Finished-Book Tracker (/.crosspoint/finished_books.txt)
@@ -1054,6 +1082,7 @@ inline bool exportPersonalBackup(std::string& statusOut) {
   wrSection("FAVS", readSmallFileText(FAVORITES_PATH, 8192));
   wrSection("FINISHED", readSmallFileText(FINISHED_BOOKS_PATH, 8192));
   wrSection("SRS", readSmallFileText(VOCAB_SRS_PATH, 16384));
+  wrSection("DICT_HISTORY", readSmallFileText(DICT_HISTORY_PATH, 8192));
   f.close();
   statusOut = "Đã sao lưu /.crosspoint/x4pro_backup.txt";
   return true;
@@ -1107,8 +1136,138 @@ inline bool importPersonalBackup(std::string& statusOut) {
     vocabSrsLoadedFlag() = false;
     loadVocabSrs();
   }
+  const std::string dh = extract("DICT_HISTORY");
+  if (!dh.empty()) {
+    writeSmallFileText(DICT_HISTORY_PATH, dh);
+  }
   statusOut = "Đã khôi phục dữ liệu cá nhân";
   return true;
+}
+
+
+// ============================================================
+// Dictionary lookup history (/.crosspoint/dict_history.tsv)
+// Atomic write (.tmp -> rename + .bak), deduplicated, newest first
+// ============================================================
+inline std::vector<std::string> loadDictHistory(size_t maxItems = DICT_HISTORY_MAX_ITEMS) {
+  std::vector<std::string> out;
+  const std::string raw = readSmallFileText(DICT_HISTORY_PATH, 8192);
+  if (raw.empty() || maxItems == 0) return out;
+  size_t pos = 0;
+  while (pos < raw.size() && out.size() < maxItems) {
+    size_t nl = raw.find('\n', pos);
+    if (nl == std::string::npos) nl = raw.size();
+    std::string line = raw.substr(pos, nl - pos);
+    pos = nl + 1;
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
+    size_t lead = 0;
+    while (lead < line.size() && (line[lead] == ' ' || line[lead] == '\t')) ++lead;
+    if (lead > 0) line.erase(0, lead);
+    if (!line.empty()) out.push_back(std::move(line));
+  }
+  return out;
+}
+
+inline void recordDictHistory(const std::string& rawWord) {
+  std::string word = rawWord;
+  for (char& c : word) {
+    if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+  }
+  while (!word.empty() && word.back() == ' ') word.pop_back();
+  size_t lead = 0;
+  while (lead < word.size() && word[lead] == ' ') ++lead;
+  if (lead > 0) word.erase(0, lead);
+  if (word.empty()) return;
+  if (word.size() > 80) {
+    size_t cut = 80;
+    while (cut > 0 && (static_cast<unsigned char>(word[cut]) & 0xC0) == 0x80) --cut;
+    word.resize(cut);
+    while (!word.empty() && word.back() == ' ') word.pop_back();
+  }
+
+  auto lowerEq = [](const std::string& a, const std::string& b) -> bool {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+      unsigned char ca = static_cast<unsigned char>(a[i]);
+      unsigned char cb = static_cast<unsigned char>(b[i]);
+      if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca + 32);
+      if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb + 32);
+      if (ca != cb) return false;
+    }
+    return true;
+  };
+
+  std::vector<std::string> prev = loadDictHistory(DICT_HISTORY_MAX_ITEMS);
+  std::string out;
+  out.reserve(std::min<size_t>(4096, (prev.size() + 1) * 24));
+  out += word;
+  out += '\n';
+  size_t kept = 1;
+  for (const auto& item : prev) {
+    if (kept >= DICT_HISTORY_MAX_ITEMS) break;
+    if (lowerEq(item, word)) continue;
+    out += item;
+    out += '\n';
+    ++kept;
+  }
+
+  if (!Storage.exists("/.crosspoint")) Storage.mkdir("/.crosspoint");
+  HalFile f;
+  if (!Storage.openFileForWrite("X4P", DICT_HISTORY_TMP_PATH, f)) return;
+  const size_t written = f.write(reinterpret_cast<const uint8_t*>(out.data()), out.size());
+  f.close();
+  if (written != out.size()) return;
+  if (Storage.exists(DICT_HISTORY_PATH)) {
+    if (Storage.exists(DICT_HISTORY_BAK_PATH)) Storage.remove(DICT_HISTORY_BAK_PATH);
+    Storage.rename(DICT_HISTORY_PATH, DICT_HISTORY_BAK_PATH);
+  }
+  Storage.rename(DICT_HISTORY_TMP_PATH, DICT_HISTORY_PATH);
+}
+
+inline void clearDictHistory() {
+  if (Storage.exists(DICT_HISTORY_PATH)) Storage.remove(DICT_HISTORY_PATH);
+}
+
+
+// ============================================================
+// CrossInk ports: Dark Mode Schedule (persisted), Battery Log
+// (Auto Page Turn uses native CrossPoint autoTurnOption)
+// ============================================================
+inline constexpr char DARK_SCHED_PATH[] = "/.crosspoint/dark_sched.cfg";
+inline bool& darkSchedLoaded() {
+  static bool loaded = false;
+  return loaded;
+}
+inline bool& darkSchedEnabled() {
+  static bool en = false;
+  if (!darkSchedLoaded()) {
+    darkSchedLoaded() = true;
+    const std::string raw = readSmallFileText(DARK_SCHED_PATH, 16);
+    en = (!raw.empty() && raw[0] == '1');
+  }
+  return en;
+}
+inline void saveDarkSchedCfg() {
+  if (!Storage.exists("/.crosspoint")) Storage.mkdir("/.crosspoint");
+  writeSmallFileText(DARK_SCHED_PATH, darkSchedEnabled() ? "1\n" : "0\n");
+}
+inline int8_t& darkSchedLastActive() {
+  static int8_t prev = -1;  // -1 unknown, 0 inactive, 1 active
+  return prev;
+}
+
+inline void logBatteryEvent(int percent, const char* tag) {
+  if (!Storage.exists("/.crosspoint")) Storage.mkdir("/.crosspoint");
+  std::string existing = readSmallFileText(BATTERY_LOG_PATH, BATTERY_LOG_MAX_BYTES);
+  if (existing.size() > BATTERY_LOG_MAX_BYTES - 128) {
+    const size_t cut = existing.find('\n', existing.size() / 2);
+    existing = (cut != std::string::npos) ? existing.substr(cut + 1) : std::string{};
+  }
+  char line[64];
+  const time_t now = time(nullptr);
+  snprintf(line, sizeof(line), "%lld\t%d%%\t%s\n", static_cast<long long>(now), percent, tag ? tag : "EVT");
+  existing += line;
+  writeSmallFileText(BATTERY_LOG_PATH, existing);
 }
 
 }  // namespace X4ProRuntime
