@@ -1,3 +1,4 @@
+#include "util/BookProgress.h"
 #include "SleepActivity.h"
 
 #include <BitmapHelpers.h>
@@ -1038,18 +1039,29 @@ uint32_t countVocabTsvWords() {
   if (!Storage.openFileForRead("SLP", X4ProRuntime::VOCAB_TSV_PATH, f) &&
       !Storage.openFileForRead("SLP", X4ProRuntime::VOCAB_COMMON_TSV_PATH, f)) return 0;
   uint32_t count = 0;
-  bool inLine = false;
+  char head[5] = {};
+  size_t len = 0;
+  // Same rule as the Vocab screen: skip blank lines, "#" comments, the header row and lines without a tab.
+  bool hasTab = false;
+  const auto endLine = [&] {
+    const bool header = len > 4 && (head[0] == 'w' || head[0] == 'W') && strncmp(head + 1, "ord\t", 4) == 0;
+    if (hasTab && head[0] != '#' && head[0] != '\t' && !header) ++count;
+    len = 0;
+    hasTab = false;
+    memset(head, 0, sizeof(head));
+  };
   while (true) {
     const int ch = f.read();
     if (ch < 0) break;
     if (ch == '\n') {
-      if (inLine) ++count;
-      inLine = false;
+      endLine();
     } else if (ch != '\r') {
-      inLine = true;
+      if (len < sizeof(head)) head[len] = static_cast<char>(ch);
+      ++len;
+      if (ch == '\t') hasTab = true;
     }
   }
-  if (inLine) ++count;
+  endLine();
   f.close();
   return count;
 }
@@ -1859,7 +1871,6 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
   // Header: the date only. A frozen clock reads as the current time, so none is shown.
   const time_t nowSec = X4ProRuntime::wallClockNow();
   char dmLabel[16] = "--/--";
-  char yrLabel[16] = "";
   const char* dayLabel = "Chưa đặt giờ";
   if (X4ProRuntime::isRtcValid(nowSec)) {
     struct tm t {};
@@ -1867,12 +1878,10 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
     static const char* kDays[7] = {"Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"};
     dayLabel = kDays[t.tm_wday % 7];
     snprintf(dmLabel, sizeof(dmLabel), "%02d/%02d", t.tm_mday, t.tm_mon + 1);
-    snprintf(yrLabel, sizeof(yrLabel), "%04d", t.tm_year + 1900);
   }
   renderer.drawCenteredText(UI_12_FONT_ID, 30, dayLabel, true, EpdFontFamily::BOLD);
   drawZenixHugeDate(renderer, 80, dmLabel);
-  if (yrLabel[0] != '\0') renderer.drawCenteredText(UI_12_FONT_ID, 196, yrLabel, true);
-  int y = 242;
+  int y = 200;
   renderer.drawLine(M, y, w - M, y, true);
 
   // Weather: takes no space unless a cached reading exists.
@@ -1908,7 +1917,7 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
       const std::string author = renderer.truncatedText(UI_10_FONT_ID, cur.author.c_str(), tw);
       renderer.drawText(UI_10_FONT_ID, tx, ty + 4, author.c_str(), true);
     }
-    const int pct = std::clamp(X4ProRuntime::getLastBookProgress(), 0, 100);
+    const int pct = std::clamp(loadBookProgress(cur.path), 0, 100);  // read now: Home may not have run since reading
     char pctStr[24];
     snprintf(pctStr, sizeof(pctStr), "Đã đọc %d%%", pct);
     renderer.drawText(SMALL_FONT_ID, tx, top + covH - 36, pctStr, true);

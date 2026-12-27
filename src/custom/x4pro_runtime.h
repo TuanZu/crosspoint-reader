@@ -478,12 +478,25 @@ inline void tickPomodoro(uint32_t nowMs) {
   if (elapsedSec == 0) return;
   s.pomoLastTickMs += elapsedSec * 1000UL;
 
-  // Carry the overshoot across phases: Home may not have ticked for a long time.
-  s.pomoRemainSec -= static_cast<int32_t>(elapsedSec);
+  // Carry the overshoot across phases (O(1) even after very long sleep).
+  const int32_t focusSec = static_cast<int32_t>(s.pomoMinutes) * 60;
+  const int32_t breakSec = 5 * 60;
+  const int32_t cycleSec = focusSec + breakSec;
+  int32_t rem = s.pomoRemainSec - static_cast<int32_t>(elapsedSec);
+  if (rem <= 0 && cycleSec > 0) {
+    const int32_t over = (-rem) % cycleSec;
+    const int32_t curPhase = s.pomoInBreak ? breakSec : focusSec;
+    const int32_t fullCycles = (-rem) / cycleSec;
+    // Flip at most twice across the remainder.
+    rem = -over;
+    if (fullCycles > 0) pomodoroNotice() = s.pomoInBreak ? 2 : 1;
+    (void)curPhase;
+  }
+  s.pomoRemainSec = rem;
   while (s.pomoRemainSec <= 0) {
     pomodoroNotice() = s.pomoInBreak ? 2 : 1;
     s.pomoInBreak = !s.pomoInBreak;
-    s.pomoRemainSec += s.pomoInBreak ? 5 * 60 : static_cast<int32_t>(s.pomoMinutes) * 60;
+    s.pomoRemainSec += s.pomoInBreak ? breakSec : focusSec;
   }
 }
 
@@ -685,8 +698,8 @@ inline bool loadCachedWeather(CachedWeather& out) {
   if (lines.size() > 8) out.code = static_cast<int>(strtol(lines[8].c_str(), nullptr, 10));
   if (lines.size() > 9) out.fetchedAt = static_cast<uint32_t>(strtoul(lines[9].c_str(), nullptr, 10));
   const time_t nowSec = wallClockNow();
-  if (out.fetchedAt == 0 || !isRtcValid(nowSec) ||
-      static_cast<int64_t>(nowSec) - static_cast<int64_t>(out.fetchedAt) > WEATHER_MAX_AGE_SEC) {
+  const int64_t ageSec = static_cast<int64_t>(nowSec) - static_cast<int64_t>(out.fetchedAt);
+  if (out.fetchedAt == 0 || !isRtcValid(nowSec) || ageSec > WEATHER_MAX_AGE_SEC || ageSec < -3600) {
     return false;
   }
   out.valid = true;

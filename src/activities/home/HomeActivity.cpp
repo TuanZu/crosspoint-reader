@@ -356,8 +356,27 @@ void HomeActivity::onEnter() {
   requestUpdate();
 }
 
+// Only one HomeActivity exists; it is remembered so these helpers need no header change
+static HomeActivity* gZenixHome = nullptr;
+static GfxRenderer* gZenixGfx = nullptr;
+
+// Weather Wi-Fi state (declared before HomeActivity::onExit())
+static bool gZenixWxConnecting = false;
+static uint32_t gZenixWxStartMs = 0;
+static std::optional<HalPowerManager::Lock> gZenixWxPowerLock;  // full CPU clock while the radio is up
+
+static void stopZenixWeatherWifi() {
+  WiFi.disconnect(false);
+  delay(30);
+  WiFi.mode(WIFI_OFF);
+  gZenixWxConnecting = false;
+  gZenixWxPowerLock.reset();
+}
+
 void HomeActivity::onExit() {
   if (gZenixWxConnecting) stopZenixWeatherWifi();
+  gZenixHome = nullptr;
+  gZenixGfx = nullptr;
   Activity::onExit();
 
   coverGridUi.reset();
@@ -428,37 +447,26 @@ static bool gZenixClockTick = false;  // next render is only the clock changing
 
 // Weather update: the Wi-Fi wait runs across loop() calls so it can be cancelled
 static bool fetchOpenMeteoWeatherOnline(std::string& statusOut);
-static bool gZenixWxConnecting = false;
-static uint32_t gZenixWxStartMs = 0;
-static std::optional<HalPowerManager::Lock> gZenixWxPowerLock;  // full CPU clock while the radio is up
-
-static void stopZenixWeatherWifi() {
-  WiFi.disconnect(false);
-  delay(30);
-  WiFi.mode(WIFI_OFF);
-  gZenixWxConnecting = false;
-  gZenixWxPowerLock.reset();
-}
 // Minute currently shown by the Dashboard clock (epoch / 60)
 static time_t gZenixShownMinute = 0;
 static std::string gZenixToast;
 static uint32_t gZenixToastUntilMs = 0;
 static int gZenixListPage = 0;      // page of the Recent / Favorites view
 
-// Only one HomeActivity exists; it is remembered so these helpers need no header change
-static HomeActivity* gZenixHome = nullptr;
-static GfxRenderer* gZenixGfx = nullptr;
-
 static void showZenixToast(const char* text, const uint32_t ms) {
   gZenixToast = text;
   gZenixToastUntilMs = millis() + ms;
-  gZenixHome->requestUpdate();
+  if (gZenixHome) gZenixHome->requestUpdate();
 }
 
 // The download itself still blocks, so say so on screen first
 static void finishZenixWeather(const bool ownsWifi) {
   std::string msg;
   bool ok = false;
+  if (!gZenixGfx) {
+    if (ownsWifi) stopZenixWeatherWifi();
+    return;
+  }
   {
     RenderLock lock;
     GfxRenderer& r = *gZenixGfx;
@@ -590,7 +598,7 @@ void HomeActivity::loop() {
         const int h = renderer.getScreenHeight();
         int targetIdx = -1;
         std::string favPath, favTitle;
-        if (ty >= 96 && ty <= 332 && !recentBooks.empty()) {
+        if (ty >= 96 && ty <= 332 && hasContinueReading && !recentBooks.empty()) {
           targetIdx = 0;
         } else if (ty > 370 && ty <= 520) {
           const int idx = std::clamp((tx - 16) / ((w - 32) / 4), 0, 3);
@@ -939,7 +947,7 @@ void HomeActivity::render(RenderLock&&) {
       for (int i = 0; i < 10; ++i) addTarget(22, 110 + 54 + i * 54 + 3, pageWidth - 44, 48);
     } else if (zenixView == ZenixView::Dashboard && !gZenixDictHistOpen) {
       gZenixTargetMode = 0;
-      if (!recentBooks.empty()) addTarget(16, 96, pageWidth - 32, 236);
+      if (hasContinueReading && !recentBooks.empty()) addTarget(16, 96, pageWidth - 32, 236);
       const int lh = zenixLineH(renderer, UI_10_FONT_ID);
       const int recW = renderer.getTextWidth(UI_10_FONT_ID, "GẦN ĐÂY", EpdFontFamily::BOLD);
       addTarget(12, 337, recW + 8, lh + 6);
@@ -1692,7 +1700,7 @@ void HomeActivity::renderZenixDashboard() {
     struct tm localTm {};
     localtime_r(&nowSec, &localTm);
     snprintf(clockBuf, sizeof(clockBuf), "%02d:%02d", localTm.tm_hour, localTm.tm_min);
-    snprintf(dateBuf, sizeof(dateBuf), "%02d/%02d/%04d", localTm.tm_mday, localTm.tm_mon + 1, localTm.tm_year + 1900);
+    snprintf(dateBuf, sizeof(dateBuf), "%02d/%02d", localTm.tm_mday, localTm.tm_mon + 1);
     static const char* kDays[7] = {"Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"};
     dayName = kDays[localTm.tm_wday % 7];
   }
@@ -1720,11 +1728,6 @@ void HomeActivity::renderZenixDashboard() {
         renderer.drawLine(wx + 18, wy + 15, wx + 17, wy + 18, true);
       }
       renderer.drawText(UI_12_FONT_ID, wx + 29, 48, hw.temp, true, EpdFontFamily::BOLD);
-      if (hw.updated[0] != '\0') {
-        char at[24];
-        snprintf(at, sizeof(at), "lúc %s", hw.updated);
-        renderer.drawText(SMALL_FONT_ID, wx + 29, 74, at, true);
-      }
     }
   }
   if (dayName[0] != '\0') {
@@ -1741,7 +1744,8 @@ void HomeActivity::renderZenixDashboard() {
 
   const int covW = 132, covH = 198;
   const int covX = cardX + 16, covY = cardY + (cardH - covH) / 2;
-  if (!recentBooks.empty()) {
+  // recentBooks is topped up from the library, so it can be non-empty with nothing read yet.
+  if (hasContinueReading && !recentBooks.empty()) {
     const auto& cur = recentBooks[0];
     drawZenixBitmapCover(cur.coverBmpPath, covX, covY, covW, covH, cur.title);
 
@@ -2494,7 +2498,9 @@ void HomeActivity::renderZenixFlashcard() {
   }
 
   int cy = 122;
-  renderer.drawText(NOTOSANS_18_FONT_ID, 44, cy, card.word.c_str(), true, EpdFontFamily::BOLD);
+  const std::string backWord =
+      renderer.truncatedText(NOTOSANS_18_FONT_ID, card.word.c_str(), w - 88, EpdFontFamily::BOLD);
+  renderer.drawText(NOTOSANS_18_FONT_ID, 44, cy, backWord.c_str(), true, EpdFontFamily::BOLD);
   cy += lh18 + 6;
   if (!ipaDisp.empty()) {
     const std::string iShort = renderer.truncatedText(UI_12_FONT_ID, ipaDisp.c_str(), w - 88);
@@ -2581,7 +2587,7 @@ void HomeActivity::renderZenixQuiz() {
   const size_t cur = zenixCardIdx % zenixCards.size();
   const auto& card = zenixCards[cur];
   char qBuf[64];
-  snprintf(qBuf, sizeof(qBuf), "Câu %d · đúng %d", zenixQuizTotal + 1, zenixQuizCorrect);
+  snprintf(qBuf, sizeof(qBuf), "Câu %d · đúng %d", zenixQuizTotal + (zenixQuizPicked < 0 ? 1 : 0), zenixQuizCorrect);
   renderer.drawText(UI_10_FONT_ID, 24, 66, qBuf, true);
 
   renderer.drawRoundedRect(24, 102, w - 48, 178, 2, 14, true);
@@ -2591,7 +2597,9 @@ void HomeActivity::renderZenixQuiz() {
   const std::string ipaDisp = validIpa ? sanitizeZenixIpa(card.ipa) : std::string();
   const int topH = ipaDisp.empty() ? lh18 : (lh18 + 8 + lh12);
   const int wy = 102 + (178 - topH) / 2;
-  renderer.drawCenteredText(NOTOSANS_18_FONT_ID, wy, card.word.c_str(), true, EpdFontFamily::BOLD);
+  const std::string quizWord =
+      renderer.truncatedText(NOTOSANS_18_FONT_ID, card.word.c_str(), w - 80, EpdFontFamily::BOLD);
+  renderer.drawCenteredText(NOTOSANS_18_FONT_ID, wy, quizWord.c_str(), true, EpdFontFamily::BOLD);
   if (!ipaDisp.empty()) {
     renderer.drawCenteredText(UI_12_FONT_ID, wy + lh18 + 8, ipaDisp.c_str(), true);
   }
@@ -2934,7 +2942,7 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
         case 0: gZenixListPage = 0; zenixRecentFavOnly = false; zenixView = ZenixView::RecentFav; requestUpdate(); return true;
         case 1: onFileBrowserOpen(); return true;
         case 2: zenixView = ZenixView::Stats; requestUpdate(); return true;
-        case 3: loadZenixVocab(); zenixView = ZenixView::Vocab; requestUpdate(); return true;
+        case 3: { RenderLock lock; loadZenixVocab(); zenixView = ZenixView::Vocab; } requestUpdate(); return true;
         case 4: gZenixDictHistOpen = true; requestUpdate(); return true;
         case 5: {
           X4ProRuntime::cyclePomodoro(millis());
@@ -2955,7 +2963,7 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
             requestUpdate();
             return true;
           }
-          SETTINGS.uiTheme = CrossPointSettings::UI_THEME::LYRA; SETTINGS.saveToFile(); UITheme::getInstance().reload(); requestUpdate(); return true;
+          SETTINGS.uiTheme = CrossPointSettings::UI_THEME::LYRA; SETTINGS.saveToFile(); UITheme::getInstance().reload(); onGoHome(); return true;
         case 9: onSettingsOpen(); return true;
         default: break;
       }
@@ -2978,8 +2986,11 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
       requestUpdate();
     } else if (tab == 2) {
       zenixMoreOpen = false;
-      loadZenixVocab();
-      zenixView = ZenixView::Vocab;
+      {
+        RenderLock lock;  // the render task reads zenixCards
+        loadZenixVocab();
+        zenixView = ZenixView::Vocab;
+      }
       requestUpdate();
     } else {
       zenixMoreOpen = !zenixMoreOpen;
@@ -3115,6 +3126,7 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
       return true;
     }
     if (ty >= gZenixVocabBtnY[2] && ty <= gZenixVocabBtnY[2] + 48) {
+      RenderLock lock;  // the render task reads zenixDecks and zenixCards
       if (zenixDecks.size() > 1) {
         zenixDeckIdx = (zenixDeckIdx + 1) % zenixDecks.size();
       } else {
@@ -3160,7 +3172,7 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
   }
 
   if (zenixView == ZenixView::Dashboard) {
-    if (ty >= 98 && ty <= 326 && !recentBooks.empty()) {
+    if (ty >= 98 && ty <= 326 && hasContinueReading && !recentBooks.empty()) {
       haptic_feedback::touchAction();
       if (tx >= w - 68 && ty <= 136) {
         const bool added = X4ProRuntime::toggleFavoriteBook(recentBooks[0].path);
@@ -3302,7 +3314,7 @@ bool HomeActivity::handleZenixButtons() {
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     // Never act on what is hidden behind a popup
     if (gZenixBookMenuOpen || zenixMoreOpen || gZenixDictHistOpen) return true;
-    if (zenixView == ZenixView::Dashboard && !recentBooks.empty()) {
+    if (zenixView == ZenixView::Dashboard && hasContinueReading && !recentBooks.empty()) {
       onRecentBookSelected(recentBooks[0].path);
       return true;
     }
