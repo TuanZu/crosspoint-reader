@@ -45,7 +45,7 @@ class LibraryListActivity final : public UiTabListActivity {
   void onRowLongPress(int index) override;
 #if FREEINK_CAP_TOUCH
   bool canSwipeDelete(int index) const override {
-    return !groupsCollapsed && index >= 0 && index < listCount() && !isFolderRow(index);
+    return !groupsCollapsed && !genreView() && index >= 0 && index < listCount() && !isFolderRow(index);
   }
   void swipeDelete(int index) override;
 #endif
@@ -103,6 +103,11 @@ class LibraryListActivity final : public UiTabListActivity {
   void loadFolder();
   void enterFolder(const std::string& path, const std::string& selectName = std::string());
   void leaveFolder();
+  // Genre tab built dynamically from EPUB <dc:subject> metadata (cached in /.crosspoint/genres.tsv).
+  bool genreView() const;
+  void loadGenres();
+  void enterGenre(int genreIdx);
+  void leaveGenre();
   void selectTab(int index, bool toggleIfActive);
   void toggleSortDirection();
   // Sub-screens act on button press, so a button still held when we resume must
@@ -190,6 +195,12 @@ class LibraryListActivity final : public UiTabListActivity {
   std::string folderTitle;  // header text below the root
   std::vector<std::string> folderEntries;
   bool folderTruncated = false;
+
+  // Dynamic metadata genre tab state: selectedGenre == -1 shows tags; >=0 shows books.
+  int selectedGenre = -1;
+  std::vector<std::string> genreNames;
+  std::vector<uint16_t> genreCounts;
+  std::vector<uint16_t> genreBookOrdinals;
 
   // Visible-window row storage, reused across renders (buildRows). Bounded by
   // the densest page, never by the library. Headings get their own storage:

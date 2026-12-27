@@ -944,7 +944,7 @@ void HomeActivity::render(RenderLock&&) {
       for (int i = 0; i < 3; ++i) addTarget(gZenixBookMenuX + 6, gZenixBookMenuY + 48 + i * 52 + 3, 284, 46);
     } else if (zenixMoreOpen && (zenixView == ZenixView::Dashboard || zenixView == ZenixView::Vocab)) {
       gZenixTargetMode = 1;
-      for (int i = 0; i < 10; ++i) addTarget(22, 110 + 54 + i * 54 + 3, pageWidth - 44, 48);
+      for (int i = 0; i < 7; ++i) addTarget(pageWidth - 350 + 6, pageHeight - 78 - 416 + 12 + i * 56 + 3, 324, 50);
     } else if (zenixView == ZenixView::Dashboard && !gZenixDictHistOpen) {
       gZenixTargetMode = 0;
       if (hasContinueReading && !recentBooks.empty()) addTarget(16, 96, pageWidth - 32, 236);
@@ -1444,17 +1444,17 @@ void HomeActivity::drawZenixBitmapCover(const std::string& coverPath, const int 
 // Bottom bar icons: Lucide (ISC license), 30x30 1-bit; bit 29 is the leftmost pixel
 static const uint32_t kZenixTabIcons[4][30] = {
     // library-big
-    {0x00000000, 0x00000000, 0x03FE1000, 0x07FFFC00, 0x0FFFFC00, 0x0E73FC00,
+    {0x00000000, 0x00000000, 0x03FE0000, 0x07FFFC00, 0x0FFFFC00, 0x0E73FC00,
      0x0E738E00, 0x0E73CE00, 0x0E73CF00, 0x0E73E700, 0x0E73E700, 0x0E73E380,
      0x0E73F380, 0x0E73F380, 0x0E73F1C0, 0x0E73B9C0, 0x0E73B9C0, 0x0E73B8E0,
      0x0E739CE0, 0x0E739CF0, 0x0E739E70, 0x0E738E70, 0x0E738E38, 0x0E738738,
-     0x0E738778, 0x0FFF87F8, 0x07FF83E0, 0x03FE0180, 0x00000000, 0x00000000},
+     0x0E738778, 0x0FFF87F8, 0x07FF83E0, 0x03FE0000, 0x00000000, 0x00000000},
     // chart-column
-    {0x00000000, 0x00000000, 0x04000000, 0x0E000000, 0x0E000000, 0x0E006000,
+    {0x00000000, 0x00000000, 0x04000000, 0x0E000000, 0x0E000000, 0x0E007000,
      0x0E007000, 0x0E007000, 0x0E007000, 0x0E007000, 0x0E0071C0, 0x0E0071C0,
      0x0E0071C0, 0x0E0071C0, 0x0E0071C0, 0x0E0071C0, 0x0E1871C0, 0x0E1871C0,
-     0x0E1871C0, 0x0E1871C0, 0x0E1871C0, 0x0E1871C0, 0x0E182080, 0x0E000000,
-     0x0F000000, 0x07FFFFF8, 0x07FFFFFC, 0x01FFFFF8, 0x00000000, 0x00000000},
+     0x0E1871C0, 0x0E1871C0, 0x0E1871C0, 0x0E1871C0, 0x0E000000, 0x0E000000,
+     0x0F000000, 0x07FFFFF8, 0x07FFFFF8, 0x01FFFFF8, 0x00000000, 0x00000000},
     // book-a
     {0x00000000, 0x00FFFFE0, 0x01FFFFF0, 0x03FFFFF0, 0x03800030, 0x03000030,
      0x0300C030, 0x0301E030, 0x0301E030, 0x0303F030, 0x0303F030, 0x03073830,
@@ -1710,22 +1710,47 @@ void HomeActivity::renderZenixDashboard() {
     X4ProRuntime::CachedWeather hw;
     if (X4ProRuntime::loadCachedWeather(hw) && hw.valid && hw.temp[0] != '\0') {
       const int wx = 200, wy = 50;
-      // Crisp minimalist outline sun+cloud icon matching Zenix header
-      if (hw.code <= 2) {
-        renderer.drawRoundedRect(wx + 11, wy - 5, 11, 11, 2, 5, true);
-        renderer.drawLine(wx + 16, wy - 9, wx + 16, wy - 7, true);
-        renderer.drawLine(wx + 24, wy, wx + 26, wy, true);
-        renderer.drawLine(wx + 22, wy - 7, wx + 24, wy - 9, true);
+      bool isNightWx = false;
+      if (X4ProRuntime::isRtcValid(nowSec)) {
+        struct tm wxTm {};
+        localtime_r(&nowSec, &wxTm);
+        isNightWx = (wxTm.tm_hour < 6 || wxTm.tm_hour >= 18);
       }
-      renderer.fillRoundedRect(wx + 1, wy + 1, 20, 12, 6, Color::White);
-      renderer.fillRoundedRect(wx + 5, wy - 2, 11, 8, 4, Color::White);
-      renderer.drawRoundedRect(wx, wy + 1, 22, 12, 2, 6, true);
-      renderer.drawRoundedRect(wx + 4, wy - 2, 12, 8, 2, 4, true);
-      renderer.fillRect(wx + 5, wy + 3, 10, 4, false);
-      if (hw.code >= 51) {
-        renderer.drawLine(wx + 6, wy + 15, wx + 5, wy + 18, true);
-        renderer.drawLine(wx + 12, wy + 15, wx + 11, wy + 18, true);
-        renderer.drawLine(wx + 18, wy + 15, wx + 17, wy + 18, true);
+      if (hw.code == 0 && !isNightWx) {
+        // Clear sun
+        renderer.drawRoundedRect(wx + 5, wy - 2, 14, 14, 2, 7, true);
+        renderer.drawLine(wx + 12, wy - 6, wx + 12, wy - 4, true);
+        renderer.drawLine(wx + 12, wy + 14, wx + 12, wy + 16, true);
+        renderer.drawLine(wx + 1, wy + 5, wx + 3, wy + 5, true);
+        renderer.drawLine(wx + 21, wy + 5, wx + 23, wy + 5, true);
+      } else if (hw.code <= 2 && isNightWx) {
+        // Crescent moon at night (clear / partly cloudy)
+        renderer.drawRoundedRect(wx + 5, wy - 2, 14, 14, 2, 7, true);
+        renderer.fillRoundedRect(wx + 10, wy - 4, 12, 12, 6, Color::White);
+      } else {
+        // Cloud (with peeking sun ray for code 1..2 daytime, rain >=51, bolt >=95)
+        if (hw.code <= 2) {
+          renderer.drawRoundedRect(wx + 11, wy - 5, 11, 11, 2, 5, true);
+          renderer.drawLine(wx + 16, wy - 9, wx + 16, wy - 7, true);
+          renderer.drawLine(wx + 24, wy, wx + 26, wy, true);
+          renderer.drawLine(wx + 22, wy - 7, wx + 24, wy - 9, true);
+        }
+        renderer.fillRoundedRect(wx + 1, wy + 1, 20, 12, 6, Color::White);
+        renderer.fillRoundedRect(wx + 5, wy - 2, 11, 8, 4, Color::White);
+        renderer.drawRoundedRect(wx, wy + 1, 22, 12, 2, 6, true);
+        renderer.drawRoundedRect(wx + 4, wy - 2, 12, 8, 2, 4, true);
+        renderer.fillRect(wx + 5, wy + 3, 10, 4, false);
+        if (hw.code >= 95) {
+          renderer.drawLine(wx + 12, wy + 13, wx + 9, wy + 17, true);
+          renderer.drawLine(wx + 9, wy + 17, wx + 13, wy + 17, true);
+          renderer.drawLine(wx + 13, wy + 17, wx + 10, wy + 21, true);
+          renderer.drawLine(wx + 5, wy + 15, wx + 4, wy + 18, true);
+          renderer.drawLine(wx + 19, wy + 15, wx + 18, wy + 18, true);
+        } else if (hw.code >= 51) {
+          renderer.drawLine(wx + 6, wy + 15, wx + 5, wy + 18, true);
+          renderer.drawLine(wx + 12, wy + 15, wx + 11, wy + 18, true);
+          renderer.drawLine(wx + 18, wy + 15, wx + 17, wy + 18, true);
+        }
       }
       renderer.drawText(UI_12_FONT_ID, wx + 29, 48, hw.temp, true, EpdFontFamily::BOLD);
     }
@@ -2779,62 +2804,43 @@ void HomeActivity::renderZenixRecentFav() {
 
 void HomeActivity::renderZenixMorePopup() {
   const int w = renderer.getScreenWidth();
-  const int pw = w - 32, ph = 606;
-  const int px = 16, py = 110;
+  const int h = renderer.getScreenHeight();
+  const int pw = 336, ph = 416;
+  const int px = w - pw - 14, py = h - 78 - ph;
   const auto& st = X4ProRuntime::state();
   renderer.fillRoundedRect(px + 3, py + 3, pw, ph, 14, Color::Black);
   renderer.fillRoundedRect(px, py, pw, ph, 14, Color::White);
   renderer.drawRoundedRect(px, py, pw, ph, 2, 14, true);
-  renderer.drawText(UI_12_FONT_ID, px + 20, py + 14, "Thêm", true, EpdFontFamily::BOLD);
-  if (st.pomoRunning && st.pomoMinutes > 0) {
-    const std::string badge = X4ProRuntime::pomodoroStatusBadge();
-    const int bw = renderer.getTextWidth(UI_10_FONT_ID, badge.c_str()) + 16;
-    const int bx = px + pw - bw - 14;
-    const int by = py + 14;
-    renderer.fillRoundedRect(bx, by, bw, 24, 12, Color::Black);
-    renderer.drawText(UI_10_FONT_ID, bx + 8, by + (24 - zenixLineH(renderer, UI_10_FONT_ID)) / 2, badge.c_str(), false);
-  }
 
   const std::string pomoItem = std::string("Pomodoro: ") + X4ProRuntime::pomodoroValueLabel();
-  const char* items[10] = {"Sách đọc gần đây", "Duyệt tệp", "Thống kê đọc",
-                           "Từ vựng SRS", "Lịch sử tra từ", pomoItem.c_str(),
-                           "Cập nhật thời tiết", "Sao lưu / Khôi phục",
-                           gZenixLyraArmed ? "Chạm lần nữa để đổi sang Lyra" : "Về giao diện Lyra", "Cài đặt"};
-  const int rowH = 54;
+  const char* items[7] = {"Truyền tệp", "Lịch sử tra từ", pomoItem.c_str(),
+                          "Cập nhật thời tiết", "Sao lưu / Khôi phục",
+                          gZenixLyraArmed ? "Chạm lần nữa → Lyra" : "Về giao diện Lyra", "Cài đặt"};
+  const int rowH = 56;
   const int lh12 = zenixLineH(renderer, UI_12_FONT_ID);
   const int textOffY = (rowH - lh12) / 2;
-  for (int i = 0; i < 10; ++i) {
-    const int iy = py + 54 + i * rowH;
-    renderer.drawLine(px + 14, iy, px + pw - 14, iy, true);
+  for (int i = 0; i < 7; ++i) {
+    const int iy = py + 12 + i * rowH;
+    if (i > 0) renderer.drawLine(px + 42, iy, px + pw - 16, iy, true);
 
     // 1-bit pixel-aligned 14x14 mini icon per row
     const int ix = px + 18;
     const int icy = iy + (rowH - 14) / 2;
     switch (i) {
-      case 0:  // Open book / Recent
-        renderer.drawRect(ix, icy + 2, 6, 10, true);
-        renderer.drawRect(ix + 7, icy + 2, 6, 10, true);
+      case 0:  // File transfer (Wi-Fi up/down arrows)
+        renderer.drawLine(ix + 4, icy + 12, ix + 4, icy + 2, true);
+        renderer.drawLine(ix + 4, icy + 2, ix + 1, icy + 5, true);
+        renderer.drawLine(ix + 4, icy + 2, ix + 7, icy + 5, true);
+        renderer.drawLine(ix + 10, icy + 2, ix + 10, icy + 12, true);
+        renderer.drawLine(ix + 10, icy + 12, ix + 7, icy + 9, true);
+        renderer.drawLine(ix + 10, icy + 12, ix + 13, icy + 9, true);
         break;
-      case 1:  // Folder
-        renderer.drawRect(ix, icy + 4, 14, 9, true);
-        renderer.drawRect(ix, icy + 2, 6, 3, true);
-        break;
-      case 2:  // Stats bars
-        renderer.fillRect(ix + 1, icy + 7, 3, 6, true);
-        renderer.fillRect(ix + 6, icy + 2, 3, 11, true);
-        renderer.fillRect(ix + 11, icy + 5, 3, 8, true);
-        break;
-      case 3:  // Vocab stacked cards
-        renderer.drawRect(ix, icy + 4, 10, 9, true);
-        renderer.fillRect(ix + 4, icy + 1, 10, 9, false);
-        renderer.drawRect(ix + 4, icy + 1, 10, 9, true);
-        break;
-      case 4:  // Dict history lines
+      case 1:  // Dict history lines
         renderer.drawLine(ix + 1, icy + 3, ix + 13, icy + 3, true);
         renderer.drawLine(ix + 1, icy + 7, ix + 10, icy + 7, true);
         renderer.drawLine(ix + 1, icy + 11, ix + 13, icy + 11, true);
         break;
-      case 5:  // Pomodoro timer ring (+ filled dot when active)
+      case 2:  // Pomodoro timer ring (+ filled dot when active)
         renderer.drawRoundedRect(ix + 1, icy + 1, 12, 12, 1, 6, true);
         if (st.pomoRunning && st.pomoMinutes > 0) {
           renderer.fillRect(ix + 5, icy + 5, 4, 4, true);
@@ -2843,25 +2849,25 @@ void HomeActivity::renderZenixMorePopup() {
           renderer.drawLine(ix + 7, icy + 7, ix + 10, icy + 7, true);
         }
         break;
-      case 6:  // Weather sun circle
+      case 3:  // Weather sun circle
         renderer.drawRoundedRect(ix + 3, icy + 3, 8, 8, 1, 4, true);
         renderer.drawLine(ix + 7, icy, ix + 7, icy + 2, true);
         renderer.drawLine(ix + 7, icy + 12, ix + 7, icy + 14, true);
         renderer.drawLine(ix, icy + 7, ix + 2, icy + 7, true);
         renderer.drawLine(ix + 12, icy + 7, ix + 14, icy + 7, true);
         break;
-      case 7:  // Backup box
+      case 4:  // Backup box
         renderer.drawRect(ix + 1, icy + 2, 12, 10, true);
         renderer.drawLine(ix + 7, icy + 4, ix + 7, icy + 10, true);
         renderer.drawLine(ix + 4, icy + 7, ix + 7, icy + 10, true);
         renderer.drawLine(ix + 10, icy + 7, ix + 7, icy + 10, true);
         break;
-      case 8:  // Switch back to Lyra
+      case 5:  // Switch back to Lyra
         renderer.drawRoundedRect(ix + 1, icy + 2, 12, 10, 1, 2, true);
         renderer.drawLine(ix + 4, icy + 7, ix + 10, icy + 7, true);
         renderer.drawLine(ix + 4, icy + 7, ix + 6, icy + 5, true);
         break;
-      case 9:  // Settings sliders
+      case 6:  // Settings sliders
         renderer.drawLine(ix + 1, icy + 4, ix + 13, icy + 4, true);
         renderer.fillRect(ix + 4, icy + 2, 3, 5, true);
         renderer.drawLine(ix + 1, icy + 10, ix + 13, icy + 10, true);
@@ -2871,8 +2877,14 @@ void HomeActivity::renderZenixMorePopup() {
         break;
     }
 
-    const std::string lbl = renderer.truncatedText(UI_12_FONT_ID, items[i], pw - 72);
+    const std::string lbl = renderer.truncatedText(UI_12_FONT_ID, items[i], pw - 76);
     renderer.drawText(UI_12_FONT_ID, px + 42, iy + textOffY, lbl.c_str(), true);
+    if (i == 0 || i == 1 || i == 4 || i == 6) {
+      const int rx = px + pw - 20;
+      const int ry = iy + rowH / 2;
+      renderer.drawLine(rx - 4, ry - 4, rx, ry, true);
+      renderer.drawLine(rx, ry, rx - 4, ry + 4, true);
+    }
     renderer.drawText(UI_12_FONT_ID, px + pw - 26, iy + textOffY, ">", true);
   }
 }
@@ -2931,32 +2943,29 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
     return true;
   }
   if (zenixMoreOpen) {
-    const int pw = w - 32, ph = 606;
-    const int px = 16, py = 110;
-    if (tx >= px && tx <= px + pw && ty >= py + 54 && ty < py + 54 + 10 * 54) {
-      const int row = (ty - (py + 54)) / 54;
+    const int pw = 336, ph = 416;
+    const int px = w - pw - 14, py = h - 78 - ph;
+    if (tx >= px && tx <= px + pw && ty >= py + 12 && ty < py + 12 + 7 * 56) {
+      const int row = (ty - (py + 12)) / 56;
       zenixMoreOpen = false;
       haptic_feedback::touchAction();
-      if (row != 8) gZenixLyraArmed = false;
+      if (row != 5) gZenixLyraArmed = false;
       switch (row) {
-        case 0: gZenixListPage = 0; zenixRecentFavOnly = false; zenixView = ZenixView::RecentFav; requestUpdate(); return true;
-        case 1: onFileBrowserOpen(); return true;
-        case 2: zenixView = ZenixView::Stats; requestUpdate(); return true;
-        case 3: { RenderLock lock; loadZenixVocab(); zenixView = ZenixView::Vocab; } requestUpdate(); return true;
-        case 4: gZenixDictHistOpen = true; requestUpdate(); return true;
-        case 5: {
+        case 0: onFileTransferOpen(); return true;
+        case 1: gZenixDictHistOpen = true; requestUpdate(); return true;
+        case 2: {
           X4ProRuntime::cyclePomodoro(millis());
           gZenixToast = std::string("Pomodoro: ") + X4ProRuntime::pomodoroValueLabel();
           gZenixToastUntilMs = millis() + 3000;
           requestUpdate();
           return true;
         }
-        case 6: {
+        case 3: {
           startZenixWeather();
           return true;
         }
-        case 7: zenixBackupStatus.clear(); zenixView = ZenixView::Backup; requestUpdate(); return true;
-        case 8:
+        case 4: zenixBackupStatus.clear(); zenixView = ZenixView::Backup; requestUpdate(); return true;
+        case 5:
           if (!gZenixLyraArmed) {
             gZenixLyraArmed = true;
             zenixMoreOpen = true;
@@ -2964,7 +2973,7 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
             return true;
           }
           SETTINGS.uiTheme = CrossPointSettings::UI_THEME::LYRA; SETTINGS.saveToFile(); UITheme::getInstance().reload(); onGoHome(); return true;
-        case 9: onSettingsOpen(); return true;
+        case 6: onSettingsOpen(); return true;
         default: break;
       }
     }

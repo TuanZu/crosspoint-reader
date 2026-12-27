@@ -721,10 +721,17 @@ inline bool loadRandomHighlightQuote(std::string& quoteOut, std::string& bookOut
   }
   if (foundPath < 0) return false;
 
+  // Read the latest MAX_BYTES (tail) so newly added clippings always show up.
+  constexpr size_t MAX_BYTES = 16384;
+  const size_t fsize = static_cast<size_t>(f.size());
+  bool fromTail = false;
+  if (fsize > MAX_BYTES) {
+    f.seek(static_cast<uint32_t>(fsize - MAX_BYTES));
+    fromTail = true;
+  }
   std::string data;
   char chunk[512];
   size_t total = 0;
-  constexpr size_t MAX_BYTES = 16384;
   while (total < MAX_BYTES) {
     const int n = f.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
     if (n <= 0) break;
@@ -734,11 +741,21 @@ inline bool loadRandomHighlightQuote(std::string& quoteOut, std::string& bookOut
   f.close();
   if (data.empty()) return false;
 
+  // Strip UTF-8 BOM if present at start of file
+  if (!fromTail && data.size() >= 3 && static_cast<unsigned char>(data[0]) == 0xEF &&
+      static_cast<unsigned char>(data[1]) == 0xBB && static_cast<unsigned char>(data[2]) == 0xBF) {
+    data.erase(0, 3);
+  }
+
   std::vector<std::pair<std::string, std::string>> quotes;
   if (foundPath == 0) {
     // Simple TSV format: quote \t book
     size_t pos = 0;
-    while (pos < data.size() && quotes.size() < 40) {
+    if (fromTail) {
+      const size_t nl = data.find('\n');
+      if (nl != std::string::npos) pos = nl + 1;
+    }
+    while (pos < data.size()) {
       size_t eol = data.find('\n', pos);
       if (eol == std::string::npos) eol = data.size();
       std::string line = data.substr(pos, eol - pos);
@@ -751,11 +768,16 @@ inline bool loadRandomHighlightQuote(std::string& quoteOut, std::string& bookOut
       } else {
         quotes.emplace_back(line, "");
       }
+      if (quotes.size() > 60) quotes.erase(quotes.begin());
     }
   } else {
-    // Kindle-style My Clippings.txt separated by "=========="
+    // Kindle/CrossPoint My Clippings.txt separated by "=========="
     size_t pos = 0;
-    while (pos < data.size() && quotes.size() < 40) {
+    if (fromTail) {
+      const size_t firstSep = data.find("==========");
+      if (firstSep != std::string::npos) pos = firstSep + 10;
+    }
+    while (pos < data.size()) {
       size_t sep = data.find("==========", pos);
       std::string block = (sep == std::string::npos) ? data.substr(pos) : data.substr(pos, sep - pos);
       if (sep == std::string::npos) pos = data.size();
@@ -772,9 +794,19 @@ inline bool loadRandomHighlightQuote(std::string& quoteOut, std::string& bookOut
         bp = eol + 1;
       }
       if (bl.size() >= 3) {
-        const std::string& book = bl[0];
-        const std::string& q = bl.back();
+        std::string book = bl[0];
+        if (book.size() >= 3 && static_cast<unsigned char>(book[0]) == 0xEF &&
+            static_cast<unsigned char>(book[1]) == 0xBB && static_cast<unsigned char>(book[2]) == 0xBF) {
+          book.erase(0, 3);
+        }
+        // Join all quote lines (bl[2..]) so multi-paragraph clippings stay complete
+        std::string q;
+        for (size_t k = 2; k < bl.size(); ++k) {
+          if (!q.empty()) q += " ";
+          q += bl[k];
+        }
         if (q.size() >= 18) quotes.emplace_back(q, book);
+        if (quotes.size() > 60) quotes.erase(quotes.begin());
       }
     }
   }

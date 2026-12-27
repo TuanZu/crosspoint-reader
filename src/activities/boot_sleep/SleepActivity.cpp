@@ -1112,7 +1112,7 @@ void drawSleepWrappedLines(const GfxRenderer& renderer, const int fontId, const 
 }
 
 void drawSleepWeatherIcon(const GfxRenderer& renderer, const int x, const int y, const int code) {
-  // Simple high-contrast e-ink weather icon (44x36 box)
+  // Simple high-contrast e-ink weather icon (44x40 box)
   if (code == 0) {
     // Clear sun
     renderer.drawRoundedRect(x + 12, y + 8, 20, 20, 2, 10, true);
@@ -1121,18 +1121,31 @@ void drawSleepWeatherIcon(const GfxRenderer& renderer, const int x, const int y,
     renderer.drawLine(x + 5, y + 18, x + 9, y + 18, true);
     renderer.drawLine(x + 35, y + 18, x + 39, y + 18, true);
   } else {
-    // Cloud body
+    if (code <= 2) {
+      // Peeking sun behind cloud
+      renderer.drawRoundedRect(x + 22, y + 4, 16, 16, 2, 8, true);
+      renderer.drawLine(x + 30, y, x + 30, y + 2, true);
+      renderer.drawLine(x + 40, y + 12, x + 42, y + 12, true);
+      renderer.drawLine(x + 37, y + 4, x + 39, y + 2, true);
+    }
+    // Clean outline cloud with white interior (no inner crossing line)
+    renderer.fillRoundedRect(x + 5, y + 14, 32, 16, 8, Color::White);
+    renderer.fillRoundedRect(x + 11, y + 8, 16, 13, 6, Color::White);
     renderer.drawRoundedRect(x + 4, y + 14, 34, 16, 2, 8, true);
     renderer.drawRoundedRect(x + 10, y + 7, 18, 14, 2, 7, true);
-    if (code >= 51) {
+    renderer.fillRect(x + 12, y + 16, 14, 6, false);
+    if (code >= 95) {
+      // Thunderstorm bolt + side rain drops
+      renderer.drawLine(x + 22, y + 30, x + 18, y + 35, true);
+      renderer.drawLine(x + 18, y + 35, x + 23, y + 35, true);
+      renderer.drawLine(x + 23, y + 35, x + 19, y + 40, true);
+      renderer.drawLine(x + 10, y + 32, x + 8, y + 37, true);
+      renderer.drawLine(x + 33, y + 32, x + 31, y + 37, true);
+    } else if (code >= 51) {
       // Rain drops
       renderer.drawLine(x + 12, y + 32, x + 10, y + 37, true);
       renderer.drawLine(x + 22, y + 32, x + 20, y + 37, true);
       renderer.drawLine(x + 32, y + 32, x + 30, y + 37, true);
-    } else if (code <= 2) {
-      // Peek sun ray
-      renderer.drawLine(x + 32, y + 4, x + 36, y + 8, true);
-      renderer.drawLine(x + 26, y + 2, x + 26, y + 6, true);
     }
   }
 }
@@ -1967,7 +1980,7 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
     renderer.drawLine(M, y, w - M, y, true);
     int qy = y + 20;
     // With weather shown there is room for fewer lines.
-    drawSleepWrappedLines(renderer, UI_10_FONT_ID, M, qy, cw, "“" + quote + "”", hasWx ? 2 : 4,
+    drawSleepWrappedLines(renderer, UI_10_FONT_ID, M, qy, cw, "“" + quote + "”", hasWx ? 3 : 4,
                           EpdFontFamily::REGULAR);
     // Too long for one line: drop the "(author)" part before truncating the title.
     const size_t paren = source.rfind(" (");

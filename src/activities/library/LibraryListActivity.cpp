@@ -8,6 +8,8 @@
 #include <I18n.h>
 #include <LibraryBuilder.h>
 #include <LibraryText.h>
+#include <Print.h>
+#include <ZipFile.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <Utf8.h>
@@ -15,6 +17,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <unordered_map>
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
@@ -46,7 +49,8 @@ constexpr int RECENT_TAB = 0;
 constexpr int TITLE_TAB = 1;
 constexpr int AUTHOR_TAB = 2;
 constexpr int FOLDER_TAB = 3;
-constexpr int TAB_SLOTS = FOLDER_TAB + 1;
+constexpr int GENRE_TAB = 4;
+constexpr int TAB_SLOTS = GENRE_TAB + 1;
 
 constexpr size_t MAX_FOLDER_ENTRIES = 512;
 
@@ -72,6 +76,7 @@ constexpr library::SortOrder orderForTab(const int tab, const uint8_t descending
 
 const char* tabLabelFor(const int tab) {
   // Not in the upstream I18n tables, which this overlay does not replace.
+  if (tab == GENRE_TAB) return "Thể loại";
   if (tab == FOLDER_TAB) return "Thư mục";
   if (tab == TITLE_TAB) return tr(STR_LIBRARY_TAB_TITLE);
   if (tab == AUTHOR_TAB) return tr(STR_LIBRARY_TAB_AUTHOR);
@@ -87,6 +92,241 @@ bool isSystemHiddenTxt(const std::string& path) {
   }
   return name == "notice.txt" || name == "crash_report.txt" || name == "my clippings.txt" || name == "license.txt" ||
          name == "readme.txt";
+}
+
+
+constexpr const char* GENRE_CACHE_PATH = "/.crosspoint/genres.tsv";
+constexpr const char* UNTAGGED_GENRE_LABEL = "Chưa có thể loại";
+constexpr size_t MAX_META_READ_BYTES = 12288;
+constexpr size_t MAX_TAGS_PER_BOOK = 8;
+
+class MetaPrefixSink final : public Print {
+ public:
+  std::string buf;
+  size_t limit;
+  const char* stopTag;
+  const char* stopTagAlt;
+  bool stopped = false;
+
+  MetaPrefixSink(size_t maxBytes, const char* stop1 = nullptr, const char* stop2 = nullptr)
+      : limit(maxBytes), stopTag(stop1), stopTagAlt(stop2) {
+    buf.reserve(std::min<size_t>(maxBytes, 2048));
+  }
+
+  size_t write(uint8_t b) override { return write(&b, 1); }
+  size_t write(const uint8_t* data, size_t len) override {
+    if (stopped) return 0;
+    const size_t room = buf.size() < limit ? limit - buf.size() : 0;
+    const size_t take = std::min(len, room);
+    if (take > 0) buf.append(reinterpret_cast<const char*>(data), take);
+    if ((stopTag && buf.find(stopTag) != std::string::npos) ||
+        (stopTagAlt && buf.find(stopTagAlt) != std::string::npos) ||
+        buf.size() >= limit) {
+      stopped = true;
+      return 0;  // signals allowEarlyStop=true to stop inflating
+    }
+    return take;
+  }
+};
+
+std::string decodeBasicXmlEntities(const std::string& in) {
+  std::string out;
+  out.reserve(in.size());
+  for (size_t i = 0; i < in.size(); ++i) {
+    if (in[i] == '&') {
+      if (in.compare(i, 5, "&amp;") == 0) { out.push_back('&'); i += 4; continue; }
+      if (in.compare(i, 4, "&lt;") == 0) { out.push_back('<'); i += 3; continue; }
+      if (in.compare(i, 4, "&gt;") == 0) { out.push_back('>'); i += 3; continue; }
+      if (in.compare(i, 6, "&quot;") == 0) { out.push_back('"'); i += 5; continue; }
+      if (in.compare(i, 6, "&apos;") == 0) { out.push_back('\''); i += 5; continue; }
+    }
+    out.push_back(in[i]);
+  }
+  return out;
+}
+
+std::string sanitizeGenreTag(const std::string& raw) {
+  std::string s = decodeBasicXmlEntities(raw);
+  for (char& ch : s) {
+    if (ch == '|' || ch == '\t' || ch == '\r' || ch == '\n') ch = ' ';
+  }
+  size_t a = 0;
+  while (a < s.size() && static_cast<unsigned char>(s[a]) <= ' ') ++a;
+  size_t b = s.size();
+  while (b > a && static_cast<unsigned char>(s[b - 1]) <= ' ') --b;
+  std::string trimmed = s.substr(a, b - a);
+  // Collapse repeated spaces
+  std::string clean;
+  clean.reserve(trimmed.size());
+  bool prevSpace = false;
+  for (char ch : trimmed) {
+    if (ch == ' ') {
+      if (!prevSpace) clean.push_back(' ');
+      prevSpace = true;
+    } else {
+      clean.push_back(ch);
+      prevSpace = false;
+    }
+  }
+  if (clean.size() > 64) clean.resize(64);
+  return clean;
+}
+
+std::vector<std::string> splitPipeTags(const std::string& joined) {
+  std::vector<std::string> tags;
+  if (joined.empty()) return tags;
+  size_t start = 0;
+  while (start <= joined.size()) {
+    const size_t sep = joined.find('|', start);
+    const std::string part = (sep == std::string::npos) ? joined.substr(start) : joined.substr(start, sep - start);
+    if (!part.empty()) tags.push_back(part);
+    if (sep == std::string::npos) break;
+    start = sep + 1;
+  }
+  return tags;
+}
+
+std::string extractContainerOpfPath(const std::string& xml) {
+  const size_t fp = xml.find("full-path=");
+  if (fp == std::string::npos) return "";
+  const size_t qPos = fp + 10;
+  if (qPos >= xml.size()) return "";
+  const char q = xml[qPos];
+  if (q != '"' && q != '\'') return "";
+  const size_t end = xml.find(q, qPos + 1);
+  if (end == std::string::npos || end <= qPos + 1) return "";
+  return xml.substr(qPos + 1, end - (qPos + 1));
+}
+
+std::vector<std::string> parseOpfSubjects(const std::string& opf) {
+  std::vector<std::string> out;
+  const size_t endMeta = opf.find("</metadata>");
+  const size_t endDcMeta = opf.find("</dc:metadata>");
+  size_t metaLimit = opf.size();
+  if (endMeta != std::string::npos) metaLimit = std::min(metaLimit, endMeta);
+  if (endDcMeta != std::string::npos) metaLimit = std::min(metaLimit, endDcMeta);
+
+  // Scan <dc:subject ...>...</dc:subject> and <subject ...>...</subject>
+  const char* openTags[2] = {"<dc:subject", "<subject"};
+  const char* closeTags[2] = {"</dc:subject>", "</subject>"};
+  for (int t = 0; t < 2; ++t) {
+    size_t pos = 0;
+    while (pos < metaLimit && out.size() < MAX_TAGS_PER_BOOK) {
+      const size_t found = opf.find(openTags[t], pos);
+      if (found == std::string::npos || found >= metaLimit) break;
+      const size_t after = found + strlen(openTags[t]);
+      if (after >= metaLimit) break;
+      const char nextCh = opf[after];
+      if (nextCh != '>' && nextCh != ' ' && nextCh != '\t' && nextCh != '\r' && nextCh != '\n') {
+        pos = after;
+        continue;
+      }
+      const size_t gt = opf.find('>', after);
+      if (gt == std::string::npos || gt >= metaLimit) break;
+      // Skip self-closing tags like <dc:subject/>
+      if (gt > after && opf[gt - 1] == '/') {
+        pos = gt + 1;
+        continue;
+      }
+      const size_t closePos = opf.find(closeTags[t], gt + 1);
+      if (closePos == std::string::npos || closePos > metaLimit) break;
+      std::string tag = sanitizeGenreTag(opf.substr(gt + 1, closePos - (gt + 1)));
+      if (!tag.empty()) {
+        bool dup = false;
+        for (const auto& existing : out) {
+          if (existing == tag) { dup = true; break; }
+        }
+        if (!dup) out.push_back(tag);
+      }
+      pos = closePos + strlen(closeTags[t]);
+    }
+  }
+  return out;
+}
+
+std::string readEpubSubjectsJoined(const std::string& epubPath) {
+  if (!FsHelpers::hasEpubExtension(std::string_view(epubPath))) return "";
+  ZipFile zip(epubPath);
+  if (!zip.open()) return "";
+
+  std::string opfPath;
+  {
+    MetaPrefixSink cs(2048, "</rootfiles>", "</container>");
+    if (zip.readFileToStream("META-INF/container.xml", cs, 512, true)) {
+      opfPath = extractContainerOpfPath(cs.buf);
+    }
+  }
+  if (opfPath.empty()) opfPath = "OEBPS/content.opf";
+
+  MetaPrefixSink os(MAX_META_READ_BYTES, "</metadata>", "</dc:metadata>");
+  bool ok = zip.readFileToStream(opfPath.c_str(), os, 512, true);
+  if (!ok && opfPath == "OEBPS/content.opf") {
+    os.buf.clear();
+    os.stopped = false;
+    ok = zip.readFileToStream("content.opf", os, 512, true);
+  }
+  zip.close();
+  if (!ok && os.buf.empty()) return "";
+
+  const auto tags = parseOpfSubjects(os.buf);
+  std::string joined;
+  for (size_t i = 0; i < tags.size(); ++i) {
+    if (i > 0) joined.push_back('|');
+    joined += tags[i];
+  }
+  return joined;
+}
+
+std::unordered_map<std::string, std::string> loadGenreCacheFile() {
+  std::unordered_map<std::string, std::string> map;
+  HalFile f;
+  if (!Storage.openFileForRead("LIB", GENRE_CACHE_PATH, f)) return map;
+  std::string line;
+  char chunk[256];
+  while (f.available()) {
+    const int n = f.read(chunk, sizeof(chunk));
+    if (n <= 0) break;
+    for (int i = 0; i < n; ++i) {
+      const char ch = chunk[i];
+      if (ch == '\r') continue;
+      if (ch == '\n') {
+        const size_t tab = line.find('\t');
+        if (tab != std::string::npos && tab > 0) {
+          map[line.substr(0, tab)] = line.substr(tab + 1);
+        }
+        line.clear();
+      } else if (line.size() < 512) {
+        line.push_back(ch);
+      }
+    }
+  }
+  if (!line.empty()) {
+    const size_t tab = line.find('\t');
+    if (tab != std::string::npos && tab > 0) map[line.substr(0, tab)] = line.substr(tab + 1);
+  }
+  f.close();
+  return map;
+}
+
+void saveGenreCacheFile(const std::unordered_map<std::string, std::string>& map) {
+  if (!Storage.exists("/.crosspoint")) Storage.mkdir("/.crosspoint");
+  HalFile f;
+  if (!Storage.openFileForWrite("LIB", GENRE_CACHE_PATH, f)) return;
+  for (const auto& kv : map) {
+    f.write(reinterpret_cast<const uint8_t*>(kv.first.data()), kv.first.size());
+    const uint8_t tab = '\t';
+    f.write(&tab, 1);
+    f.write(reinterpret_cast<const uint8_t*>(kv.second.data()), kv.second.size());
+    const uint8_t nl = '\n';
+    f.write(&nl, 1);
+  }
+  f.close();
+}
+
+bool tagLessAlpha(const std::string& a, const std::string& b) {
+  if (a == UNTAGGED_GENRE_LABEL) return false;
+  if (b == UNTAGGED_GENRE_LABEL) return true;
+  return FsHelpers::naturalLess(library::fold(a), library::fold(b));
 }
 
 }  // namespace
@@ -143,6 +383,7 @@ void LibraryListActivity::onExit() {
 }
 
 bool LibraryListActivity::rebuildIndex() {
+  Storage.remove(GENRE_CACHE_PATH);
   library::BuildStats stats;
   const bool ok = library::buildLibraryIndex("/", stats, SETTINGS.libraryUseMetadata != 0);
   if (!ok) {
@@ -239,7 +480,16 @@ void LibraryListActivity::refreshOverlap() {
 
 void LibraryListActivity::openSelectedBook() {
   std::string path;
-  if (folderView()) {
+  if (genreView()) {
+    const int entry = selectedEntry();
+    if (selectedGenre < 0) {
+      if (entry >= 0 && entry < static_cast<int>(genreNames.size())) enterGenre(entry);
+      return;
+    }
+    if (entry < 0 || entry >= static_cast<int>(genreBookOrdinals.size()) || !index.isOpen()) return;
+    library::ClixRecord record{};
+    if (!index.readRecord(genreBookOrdinals[entry], record) || !index.readPath(record, path)) return;
+  } else if (folderView()) {
     const int entry = selectedEntry();
     if (entry >= static_cast<int>(folderEntries.size())) return;
     std::string name = folderEntries[entry];
@@ -292,6 +542,27 @@ void LibraryListActivity::activateIndex(const int index) {
 bool LibraryListActivity::deleteEligible() const { return !groupsCollapsed && (!query.empty() || !groupable()); }
 
 void LibraryListActivity::onRowLongPress(const int index) {
+  if (genreView()) return;
+  if (genreView()) {
+    if (selectedGenre < 0) {
+      if (entry < 0 || entry >= static_cast<int>(genreNames.size())) return false;
+      title = genreNames[entry];
+      char cbuf[32];
+      snprintf(cbuf, sizeof(cbuf), "%u cuốn", static_cast<unsigned>(genreCounts[entry]));
+      author = cbuf;
+      if (fileName) *fileName = "folder/";
+      return true;
+    }
+    if (entry < 0 || entry >= static_cast<int>(genreBookOrdinals.size()) || !index.isOpen()) return false;
+    library::ClixRecord record{};
+    if (index.readRecord(genreBookOrdinals[entry], record)) {
+      if (!index.readAuthor(record, author)) author.clear();
+      if (!index.readTitle(record, title) || title.empty()) index.readName(record, title);
+      if (fileName) index.readName(record, *fileName);
+    }
+    if (title.empty()) title = tr(STR_LIBRARY_UNKNOWN_TITLE);
+    return true;
+  }
   if (folderView()) {
     if (index < 0 || index >= static_cast<int>(folderEntries.size())) return;
     // Folders are never deleted from here: a hold opens them like a tap.
@@ -548,9 +819,9 @@ void LibraryListActivity::selectTab(const int index, const bool toggleIfActive) 
   if (index < 0 || index >= TAB_SLOTS) return;
   // The render task reads the tab, the order and the folder rows together.
   RenderLock lock(*this);
-  if (index == FOLDER_TAB) {
+  if (index == FOLDER_TAB || index == GENRE_TAB) {
     query.clear();
-    sortOrder = library::SortOrder::TitleAsc;  // unused by folder rows; no sort toggle
+    sortOrder = library::SortOrder::TitleAsc;  // unused by folder/genre rows; no sort toggle
   } else {
     if (toggleIfActive && index == activeTab()) descendingTabs ^= static_cast<uint8_t>(1u << index);
     sortOrder = orderForTab(index, descendingTabs);
@@ -565,6 +836,19 @@ void LibraryListActivity::selectTab(const int index, const bool toggleIfActive) 
   } else {
     folderEntries.clear();
     folderEntries.shrink_to_fit();
+  }
+  if (index == GENRE_TAB) {
+    selectedGenre = -1;
+    genreBookOrdinals.clear();
+    loadGenres();
+  } else {
+    selectedGenre = -1;
+    genreNames.clear();
+    genreNames.shrink_to_fit();
+    genreCounts.clear();
+    genreCounts.shrink_to_fit();
+    genreBookOrdinals.clear();
+    genreBookOrdinals.shrink_to_fit();
   }
   // Tab changes happen only while the bar owns focus. A tab's remembered row
   // must not pull focus back into the list after the switch.
@@ -583,11 +867,12 @@ int LibraryListActivity::activeTab() const { return activeTabIndex; }
 const char* LibraryListActivity::tabLabel(const int index) const { return tabLabelFor(index); }
 
 fui::TabIndicator LibraryListActivity::tabIndicator(const int index) const {
-  if (index != activeTab() || index == FOLDER_TAB) return fui::TabIndicator::None;
+  if (index != activeTab() || index == FOLDER_TAB || index == GENRE_TAB) return fui::TabIndicator::None;
   return isDescending(sortOrder) ? fui::TabIndicator::Down : fui::TabIndicator::Up;
 }
 
 int LibraryListActivity::bookRowCount() const {
+  if (genreView()) return selectedGenre < 0 ? static_cast<int>(genreNames.size()) : static_cast<int>(genreBookOrdinals.size());
   if (folderView()) return static_cast<int>(folderEntries.size());
   if (!query.empty()) return static_cast<int>(filteredCount);
   if (openedOnly()) return pinnedTotal;
@@ -618,7 +903,7 @@ int LibraryListActivity::rowFor(const int entry) const {
 }
 
 bool LibraryListActivity::groupable() const {
-  return !folderView() && !degraded && !isRecentSort(sortOrder) && bookRowCount() > 0;
+  return !folderView() && !genreView() && !degraded && !isRecentSort(sortOrder) && bookRowCount() > 0;
 }
 
 uint32_t LibraryListActivity::titleInitialFor(const int entry) {
@@ -766,6 +1051,8 @@ void LibraryListActivity::handleBackAction() {
     requestUpdate();
   } else if (groupsCollapsed) {
     restoreExpandedList();
+  } else if (genreView() && selectedGenre >= 0) {
+    leaveGenre();
   } else if (folderView() && folderPath != "/") {
     leaveFolder();
   } else if (!tabsFocused() && !degraded) {
@@ -790,6 +1077,101 @@ void LibraryListActivity::rebuildActionTrampoline(const fui::ActionEvent&, void*
 }
 
 bool LibraryListActivity::folderView() const { return activeTabIndex == FOLDER_TAB; }
+
+bool LibraryListActivity::genreView() const { return activeTabIndex == GENRE_TAB; }
+
+void LibraryListActivity::loadGenres() {
+  genreNames.clear();
+  genreCounts.clear();
+  if (!index.isOpen()) return;
+
+  auto cache = loadGenreCacheFile();
+  bool cacheDirty = false;
+  std::unordered_map<std::string, uint16_t> countMap;
+  const uint16_t total = index.bookCount();
+  std::string path;
+
+  for (uint16_t r = 0; r < total; ++r) {
+    const uint16_t ordinal = index.ordinalForRow(library::SortOrder::TitleAsc, r);
+    if (ordinal == 0xFFFF) continue;
+    library::ClixRecord rec{};
+    if (!index.readRecord(ordinal, rec)) continue;
+    if (!index.readPath(rec, path) || isSystemHiddenTxt(path)) continue;
+
+    auto it = cache.find(path);
+    std::string joined;
+    if (it != cache.end()) {
+      joined = it->second;
+    } else {
+      joined = readEpubSubjectsJoined(path);
+      cache[path] = joined;
+      cacheDirty = true;
+    }
+    const auto tags = splitPipeTags(joined);
+    if (tags.empty()) {
+      countMap[UNTAGGED_GENRE_LABEL]++;
+    } else {
+      for (const auto& t : tags) countMap[t]++;
+    }
+  }
+  if (cacheDirty) saveGenreCacheFile(cache);
+
+  genreNames.reserve(countMap.size());
+  for (const auto& kv : countMap) genreNames.push_back(kv.first);
+  std::sort(genreNames.begin(), genreNames.end(), tagLessAlpha);
+  genreCounts.reserve(genreNames.size());
+  for (const auto& name : genreNames) genreCounts.push_back(countMap[name]);
+}
+
+void LibraryListActivity::enterGenre(const int genreIdx) {
+  if (genreIdx < 0 || genreIdx >= static_cast<int>(genreNames.size()) || !index.isOpen()) return;
+  RenderLock lock(*this);
+  selectedGenre = genreIdx;
+  const std::string& target = genreNames[genreIdx];
+  const bool wantUntagged = (target == UNTAGGED_GENRE_LABEL);
+  genreBookOrdinals.clear();
+
+  const auto cache = loadGenreCacheFile();
+  const uint16_t total = index.bookCount();
+  std::string path;
+  for (uint16_t r = 0; r < total; ++r) {
+    const uint16_t ordinal = index.ordinalForRow(library::SortOrder::TitleAsc, r);
+    if (ordinal == 0xFFFF) continue;
+    library::ClixRecord rec{};
+    if (!index.readRecord(ordinal, rec)) continue;
+    if (!index.readPath(rec, path) || isSystemHiddenTxt(path)) continue;
+    auto it = cache.find(path);
+    const std::string joined = (it != cache.end()) ? it->second : std::string();
+    const auto tags = splitPipeTags(joined);
+    if (wantUntagged) {
+      if (tags.empty()) genreBookOrdinals.push_back(ordinal);
+    } else {
+      for (const auto& t : tags) {
+        if (t == target) {
+          genreBookOrdinals.push_back(ordinal);
+          break;
+        }
+      }
+    }
+  }
+  auto& nav = activeNav();
+  nav.selected = 0;
+  nav.top = 0;
+  requestUpdate();
+}
+
+void LibraryListActivity::leaveGenre() {
+  RenderLock lock(*this);
+  const int prev = selectedGenre;
+  selectedGenre = -1;
+  genreBookOrdinals.clear();
+  genreBookOrdinals.shrink_to_fit();
+  auto& nav = activeNav();
+  nav.selected = (prev >= 0 && prev < static_cast<int>(genreNames.size())) ? (prev + 1) : 0;
+  nav.top = 0;
+  requestUpdate();
+}
+
 
 bool LibraryListActivity::isFolderRow(const int entry) const {
   return folderView() && entry >= 0 && entry < static_cast<int>(folderEntries.size()) &&
@@ -1037,7 +1419,7 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   auto& nav = activeNav();
   const int count = listCount();
   const bool authorGrouped = isAuthorSort(sortOrder);
-  const bool grouped = !folderView() && !isRecentSort(sortOrder);
+  const bool grouped = !folderView() && !genreView() && !isRecentSort(sortOrder);
 
   fui::ListProps props = makeListProps();
   props.count = static_cast<uint16_t>(count);
@@ -1218,6 +1600,7 @@ void LibraryListActivity::drawPositionReadout() const {
 
 const char* LibraryListActivity::headerTitle() const {
   if (!headerSearchTitle.empty()) return headerSearchTitle.c_str();
+  if (genreView() && selectedGenre >= 0 && selectedGenre < static_cast<int>(genreNames.size())) return genreNames[selectedGenre].c_str();
   if (folderView() && !folderTitle.empty()) return folderTitle.c_str();
   return degraded ? tr(STR_LIBRARY_TITLE_UNSORTED) : tr(STR_LIBRARY);
 }
@@ -1225,7 +1608,9 @@ const char* LibraryListActivity::headerTitle() const {
 void LibraryListActivity::drawHoldHelp() const {
   if (mappedInput.hasTouch() || groupsCollapsed) return;
   const char* help = nullptr;
-  if (folderView()) {
+  if (genreView()) {
+    // No delete-by-hold on metadata genre rows
+  } else if (folderView()) {
     if (!tabsFocused() && listCount() > 0 && !isFolderRow(selectedEntry())) help = tr(STR_HOLD_OPEN_TO_DELETE);
   } else if (tabsFocused() && !degraded)
     help = tr(STR_LIBRARY_HOLD_SORT);
@@ -1257,7 +1642,7 @@ void LibraryListActivity::drawFooter() {
   drawPositionReadout();
   drawHoldHelp();
 
-  const bool backGoesHome = tabsFocused() && !groupsCollapsed && query.empty() && !(folderView() && folderPath != "/");
+  const bool backGoesHome = tabsFocused() && !groupsCollapsed && query.empty() && !(folderView() && folderPath != "/") && !(genreView() && selectedGenre >= 0);
   const char* backLabel = backGoesHome ? tr(STR_HOME) : tr(STR_BACK);
   const char* confirmLabel = groupsCollapsed ? tr(STR_SELECT) : tr(STR_OPEN);
   const bool canSearch = tabsFocused() && !degraded;
