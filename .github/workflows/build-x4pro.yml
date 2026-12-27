@@ -4,15 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       max_firmware_mb:
-        description: "Ngưỡng dung lượng an toàn tối đa (MB)"
+        description: "Ngưỡng dung lượng an toàn tối đa (MB) — trần phân vùng app0/app1 chuẩn là 6.25 MB"
         required: false
         type: string
-        default: "6.0"
+        default: "6.20"
       custom_version:
         description: "Phiên bản ghi trong tên file .bin"
         required: false
         type: string
-        default: "2.1.0-personal-v7"
+        default: "2.1.0-personal-v39"
   push:
     branches:
       - main
@@ -59,6 +59,8 @@ jobs:
           overlay src/util/DictionaryRegistry.cpp src/util/DictionaryRegistry.cpp
           overlay src/vocabulary/VocabularyStore.cpp src/vocabulary/VocabularyStore.cpp
           overlay $A/home/HomeActivity.h $A/home/HomeActivity.h
+          overlay src/components/UITheme.cpp src/components/UITheme.cpp
+          overlay $A/settings/SettingsActivity.cpp $A/settings/SettingsActivity.cpp
           overlay $A/home/HomeActivity.cpp $A/home/HomeActivity.cpp
           overlay $A/library/LibraryListActivity.cpp $A/library/LibraryListActivity.cpp
           overlay $A/boot_sleep/SleepActivity.cpp $A/boot_sleep/SleepActivity.cpp
@@ -72,9 +74,76 @@ jobs:
           grep -q "HalPowerManager.h" $A/home/HomeActivity.cpp
           grep -q "renderZenixDashboard" $A/home/HomeActivity.cpp
           grep -q "drawZenixSleepDashboardImpl" $A/boot_sleep/SleepActivity.cpp
+          grep -q "UI_THEME::ZENIX" $A/settings/SettingsActivity.cpp
           grep -q "appendWordToReadingTsv" $A/reader/DictionaryDefinitionActivity.cpp
           grep -q collectValidStems src/util/DictionaryRegistry.cpp
           grep -q "weather_cfg.txt" lib/LibraryIndex/LibraryBuilder.cpp
+          grep -q "dict_history.tsv" src/custom/x4pro_runtime.h
+          grep -q "recordDictHistory" src/activities/reader/DictionaryDefinitionActivity.cpp
+          grep -q "getBatteryPercentage() < 20" $A/home/HomeActivity.cpp
+          grep -q "gZenixDictHistOpen" $A/home/HomeActivity.cpp
+          grep -q "cyclePomodoro" $A/home/HomeActivity.cpp
+          grep -q "dark_sched.cfg" src/custom/x4pro_runtime.h
+          grep -q "gX4ProStatusBarHidden" $A/reader/EpubReaderActivity.cpp
+          grep -q '"WAKE"' $A/home/HomeActivity.cpp
+          grep -q "estWpm" $A/home/HomeActivity.cpp
+          grep -q "darkSchedEnabled" $A/reader/EpubReaderActivity.cpp
+          grep -q "battery_log.tsv" src/custom/x4pro_runtime.h
+          test -f lib/BlePageTurner/src/NoRadio.cpp
+          python3 - << 'PYBLE'
+          import configparser, re, sys
+
+          pio_path = "platformio.ini"
+          lines = open(pio_path, encoding="utf-8").read().splitlines(True)
+          out = []
+          removed = []
+          in_base = False
+          for line in lines:
+              s = line.strip()
+              if s.startswith("[") and s.endswith("]"):
+                  in_base = (s in ("[base]", "[firmware_tuned]"))
+              if in_base and re.search(r"\$\{ble_page_turner\.(build_flags|custom_sdkconfig)\}", s):
+                  removed.append(s)
+                  continue
+              out.append(line)
+              # NimBLE cannot compile without BT: keep the headers, skip the stack
+              if in_base and re.match(r"lib_ignore\s*=", s):
+                  out.append("  NimBLE-Arduino\n")
+          if not removed:
+              print("INFO: No ${ble_page_turner.*} lines found in [base]")
+          else:
+              open(pio_path, "w", encoding="utf-8", newline="\n").writelines(out)
+              print("DISABLED BLE in [base]/[firmware_tuned]:", removed)
+
+          # Inheritance-aware verification for [env:x4pro-gh_release]
+          cfg = configparser.ConfigParser(interpolation=None)
+          cfg.read(pio_path, encoding="utf-8")
+
+          def collect_chain(sec, seen=None):
+              seen = seen or set()
+              if sec in seen or not cfg.has_section(sec):
+                  return []
+              seen.add(sec)
+              res = [sec]
+              ext = cfg.get(sec, "extends", fallback="").strip()
+              for p in [x.strip() for x in ext.split(",") if x.strip()]:
+                  psec = p if cfg.has_section(p) else f"env:{p}"
+                  res.extend(collect_chain(psec, seen))
+              return res
+
+          chain = collect_chain("env:x4pro-gh_release")
+          print("Resolved extends chain:", " -> ".join(chain))
+          bad = []
+          for sec in chain:
+              for key in ("build_flags", "custom_sdkconfig"):
+                  val = cfg.get(sec, key, fallback="")
+                  for pat in ("FREEINK_CAP_BLE_HID_HOST", "ble_page_turner"):
+                      if pat in val:
+                          bad.append((sec, key, pat))
+          if bad:
+              sys.exit(f"ERROR: BLE still enabled in x4pro-gh_release chain: {bad}")
+          print("PASS: x4pro-gh_release inheritance chain is BLE-free (NoRadio.cpp active)")
+          PYBLE
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -100,11 +169,12 @@ jobs:
         run: |
           pio run -e x4pro-gh_release
           grep -a -q line_guide.cfg .pio/build/x4pro-gh_release/firmware.bin
+          grep -a -q dict_history.tsv .pio/build/x4pro-gh_release/firmware.bin
 
       - name: Verify binary safety, checksum & size limit
         env:
-          MAX_MB: ${{ inputs.max_firmware_mb || '6.0' }}
-          CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v7' }}
+          MAX_MB: ${{ inputs.max_firmware_mb || '6.20' }}
+          CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v39' }}
         run: |
           python3 - << 'PY'
           import os, struct, hashlib, shutil, sys
@@ -118,7 +188,7 @@ jobs:
 
           size = len(data)
           size_mb = size / (1024 * 1024)
-          max_mb = float(os.environ.get("MAX_MB", "6.0"))
+          max_mb = float(os.environ.get("MAX_MB", "6.20"))
 
           magic, seg_count, spi_mode, spi_size_freq, entry = struct.unpack("<BBBBI", data[0:8])
           chip_id = struct.unpack("<H", data[12:14])[0]
@@ -164,7 +234,9 @@ jobs:
           digest = hashlib.sha256(data).hexdigest()
           with open(out_path + ".sha256", "w", encoding="utf-8") as sf:
               sf.write(f"{digest}  {out_name}\n")
-          print(f"PACKAGED: {out_path} (SHA256={digest})")
+          with open(os.path.join("dist", "version.txt"), "w", encoding="utf-8") as vf:
+              vf.write(f"{ver}\n")
+          print(f"PACKAGED: {out_path} version={ver} (SHA256={digest})")
           PY
 
       - name: Upload firmware artifact
