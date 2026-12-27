@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Arduino.h>
+#include <HalClock.h>
 #include <HalStorage.h>
 
 #include <algorithm>
@@ -92,8 +94,23 @@ inline bool isRtcValid(time_t nowSec) {
   return localTm.tm_year >= 126;
 }
 
+// Time shown on screen. Read the battery-backed RTC (same source as the status bar):
+// the system clock can drift during deep sleep. Falls back to it without an RTC.
+inline time_t wallClockNow() {
+  time_t rtc;
+  if (halClock.utcNow(rtc) && isRtcValid(rtc)) return rtc;
+  return time(nullptr);
+}
+
 inline uint32_t currentEpochDay() {
-  const time_t nowSec = time(nullptr);
+  // Cached for 10 s: vocab loading asks once per word, too often for the RTC bus.
+  static time_t cached = 0;
+  static uint32_t cachedAtMs = 0;
+  if (cached == 0 || millis() - cachedAtMs >= 10000UL) {
+    cached = wallClockNow();
+    cachedAtMs = millis();
+  }
+  const time_t nowSec = cached;
   if (!isRtcValid(nowSec)) return 0;
   // Day number of the LOCAL calendar date, so the day rolls at local midnight
   // (nowSec / 86400 rolled at 00:00 UTC = 07:00 in Vietnam).
@@ -228,7 +245,7 @@ inline bool isWarmScheduleActiveNow() {
   loadConfigs();
   const auto w = state().warmSched;
   if (w == WarmScheduleMode::Off) return false;
-  const time_t nowSec = time(nullptr);
+  const time_t nowSec = wallClockNow();
   if (!isRtcValid(nowSec)) return false;
   struct tm localTm {};
   localtime_r(&nowSec, &localTm);
@@ -242,7 +259,7 @@ inline bool isWarmScheduleActiveNow() {
 inline void currentYearMonth(uint32_t& ymOut, uint16_t& yOut) {
   ymOut = 0;
   yOut = 0;
-  const time_t nowSec = time(nullptr);
+  const time_t nowSec = wallClockNow();
   if (!isRtcValid(nowSec)) return;
   struct tm localTm {};
   localtime_r(&nowSec, &localTm);
@@ -563,7 +580,11 @@ struct CachedWeather {
   char day1[32] = "";
   char day2[32] = "";
   int code = 3;
+  uint32_t fetchedAt = 0;  // UTC epoch of the download; 0 = unknown
 };
+
+// Older readings are hidden rather than shown as current
+inline constexpr uint32_t WEATHER_MAX_AGE_SEC = 6 * 3600;
 
 struct WeatherLocationCfg {
   char city[48] = "Ho Chi Minh City";
@@ -662,6 +683,12 @@ inline bool loadCachedWeather(CachedWeather& out) {
   if (lines.size() > 6) cp(out.day1, sizeof(out.day1), lines[6]);
   if (lines.size() > 7) cp(out.day2, sizeof(out.day2), lines[7]);
   if (lines.size() > 8) out.code = static_cast<int>(strtol(lines[8].c_str(), nullptr, 10));
+  if (lines.size() > 9) out.fetchedAt = static_cast<uint32_t>(strtoul(lines[9].c_str(), nullptr, 10));
+  const time_t nowSec = wallClockNow();
+  if (out.fetchedAt == 0 || !isRtcValid(nowSec) ||
+      static_cast<int64_t>(nowSec) - static_cast<int64_t>(out.fetchedAt) > WEATHER_MAX_AGE_SEC) {
+    return false;
+  }
   out.valid = true;
   return true;
 }
@@ -740,7 +767,7 @@ inline bool loadRandomHighlightQuote(std::string& quoteOut, std::string& bookOut
   }
 
   if (quotes.empty()) return false;
-  const time_t nowSec = time(nullptr);
+  const time_t nowSec = wallClockNow();
   const size_t idx = (nowSec > 0 ? static_cast<size_t>(nowSec / 60) : 0) % quotes.size();
   quoteOut = quotes[idx].first;
   bookOut = quotes[idx].second;
@@ -1084,6 +1111,8 @@ inline void saveCachedWeather(const CachedWeather& w) {
   char cb[16];
   snprintf(cb, sizeof(cb), "%d", w.code);
   wr(cb);
+  snprintf(cb, sizeof(cb), "%lu", static_cast<unsigned long>(w.fetchedAt));
+  wr(cb);
   f.close();
 }
 
@@ -1321,7 +1350,7 @@ inline void logBatteryEvent(int percent, const char* tag) {
     existing = (cut != std::string::npos) ? existing.substr(cut + 1) : std::string{};
   }
   char line[64];
-  const time_t now = time(nullptr);
+  const time_t now = wallClockNow();
   snprintf(line, sizeof(line), "%lld\t%d%%\t%s\n", static_cast<long long>(now), percent, tag ? tag : "EVT");
   existing += line;
   writeSmallFileText(BATTERY_LOG_PATH, existing);

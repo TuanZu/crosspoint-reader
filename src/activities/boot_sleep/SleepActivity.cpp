@@ -1,4 +1,3 @@
-#include "util/BookProgress.h"
 #include "SleepActivity.h"
 
 #include <BitmapHelpers.h>
@@ -1039,29 +1038,18 @@ uint32_t countVocabTsvWords() {
   if (!Storage.openFileForRead("SLP", X4ProRuntime::VOCAB_TSV_PATH, f) &&
       !Storage.openFileForRead("SLP", X4ProRuntime::VOCAB_COMMON_TSV_PATH, f)) return 0;
   uint32_t count = 0;
-  char head[5] = {};
-  size_t len = 0;
-  // Same rule as the Vocab screen: skip blank lines, "#" comments, the header row and lines without a tab.
-  bool hasTab = false;
-  const auto endLine = [&] {
-    const bool header = len > 4 && (head[0] == 'w' || head[0] == 'W') && strncmp(head + 1, "ord\t", 4) == 0;
-    if (hasTab && head[0] != '#' && head[0] != '\t' && !header) ++count;
-    len = 0;
-    hasTab = false;
-    memset(head, 0, sizeof(head));
-  };
+  bool inLine = false;
   while (true) {
     const int ch = f.read();
     if (ch < 0) break;
     if (ch == '\n') {
-      endLine();
+      if (inLine) ++count;
+      inLine = false;
     } else if (ch != '\r') {
-      if (len < sizeof(head)) head[len] = static_cast<char>(ch);
-      ++len;
-      if (ch == '\t') hasTab = true;
+      inLine = true;
     }
   }
-  endLine();
+  if (inLine) ++count;
   f.close();
   return count;
 }
@@ -1920,7 +1908,7 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
       const std::string author = renderer.truncatedText(UI_10_FONT_ID, cur.author.c_str(), tw);
       renderer.drawText(UI_10_FONT_ID, tx, ty + 4, author.c_str(), true);
     }
-    const int pct = std::clamp(loadBookProgress(cur.path), 0, 100);  // read now: Home may not have run since reading
+    const int pct = std::clamp(X4ProRuntime::getLastBookProgress(), 0, 100);
     char pctStr[24];
     snprintf(pctStr, sizeof(pctStr), "Đã đọc %d%%", pct);
     renderer.drawText(SMALL_FONT_ID, tx, top + covH - 36, pctStr, true);
