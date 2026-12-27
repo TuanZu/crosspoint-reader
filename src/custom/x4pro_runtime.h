@@ -970,6 +970,48 @@ inline int previewVocabIntervalDays(const std::string& word, int quality) {
 // ---------------------------------------------------------------------------
 // Deduplicated Finished-Book Tracker (/.crosspoint/finished_books.txt)
 // ---------------------------------------------------------------------------
+inline std::string& finishedBooksCache() {
+  static std::string cache;
+  return cache;
+}
+inline bool& finishedBooksLoaded() {
+  static bool loaded = false;
+  return loaded;
+}
+inline bool isBookFinished(const std::string& path) {
+  if (path.empty()) return false;
+  if (!finishedBooksLoaded()) {
+    finishedBooksLoaded() = true;
+    std::string& cache = finishedBooksCache();
+    cache.clear();
+    HalFile rf;
+    if (Storage.openFileForRead("X4P", FINISHED_BOOKS_PATH, rf)) {
+      char chunk[256];
+      size_t total = 0;
+      while (total < 8192) {
+        const int n = rf.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
+        if (n <= 0) break;
+        cache.append(chunk, static_cast<size_t>(n));
+        total += static_cast<size_t>(n);
+      }
+      rf.close();
+    }
+  }
+  const std::string& cache = finishedBooksCache();
+  if (cache.empty()) return false;
+  size_t pos = 0;
+  while (pos < cache.size()) {
+    size_t nl = cache.find('\n', pos);
+    const size_t end = (nl == std::string::npos) ? cache.size() : nl;
+    size_t len = end - pos;
+    if (len > 0 && cache[pos + len - 1] == '\r') --len;
+    if (len == path.size() && cache.compare(pos, len, path) == 0) return true;
+    if (nl == std::string::npos) break;
+    pos = nl + 1;
+  }
+  return false;
+}
+
 inline void recordBookFinished(const std::string& path) {
   if (path.empty()) return;
   loadStats();
@@ -1005,6 +1047,7 @@ inline void recordBookFinished(const std::string& path) {
   ++s.yearBooks;
   if (curYm != 0) s.lastYearMonth = curYm;
   if (curY != 0) s.lastYear = curY;
+  finishedBooksLoaded() = false;
   saveStatsAtomic();
 }
 

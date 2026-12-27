@@ -664,8 +664,10 @@ void HomeActivity::render(RenderLock&&) {
         gZenixToast.clear();
       }
     }
-    renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH
-                                                                   : HalDisplay::FAST_REFRESH);
+    static uint8_t sZenixFastRefreshCount = 0;
+    const bool forceClean = (cleanInitialRefresh && !firstRenderDone) || (sZenixFastRefreshCount >= 6);
+    renderer.displayBuffer(forceClean ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+    sZenixFastRefreshCount = forceClean ? 0 : static_cast<uint8_t>(sZenixFastRefreshCount + 1);
     firstRenderDone = true;
     if (zenixView == ZenixView::Dashboard && !recentsLoaded && !recentsLoading) {
       recentsLoading = true;
@@ -1142,8 +1144,21 @@ static void drawZenixWrappedLines(const GfxRenderer& renderer, int fontId, int x
 void HomeActivity::renderZenixDashboard() {
   const int w = renderer.getScreenWidth();
 
-  // 1) Top strip: CrossPoint + battery %
+  // 1) Top strip: CrossPoint + optional live Pomodoro pill + battery %
   renderer.drawText(UI_10_FONT_ID, 16, 8, "CrossPoint", true);
+  {
+    const auto& stTop = X4ProRuntime::state();
+    if (stTop.pomoRunning && stTop.pomoMinutes > 0) {
+      const std::string pBadge = X4ProRuntime::pomodoroStatusBadge();
+      const int pbw = renderer.getTextWidth(SMALL_FONT_ID, pBadge.c_str()) + 14;
+      const int pbh = 18;
+      const int pby = 6;
+      const int pbx = 16 + renderer.getTextWidth(UI_10_FONT_ID, "CrossPoint") + 10;
+      renderer.drawRoundedRect(pbx, pby, pbw, pbh, 1, 9, true);
+      renderer.drawText(SMALL_FONT_ID, pbx + 7, pby + (pbh - zenixLineH(renderer, SMALL_FONT_ID)) / 2,
+                        pBadge.c_str(), true);
+    }
+  }
   drawZenixBattery(renderer, w - 16, 8, powerManager.getBatteryPercentage());
 
   // 2) Hero clock + date
@@ -1197,7 +1212,7 @@ void HomeActivity::renderZenixDashboard() {
 
   // 3) Hero "ĐANG ĐỌC" card
   const int cardX = 16, cardY = 96, cardW = w - 32, cardH = 236;
-  renderer.drawRoundedRect(cardX, cardY, cardW, cardH, 2, 14, true);
+  renderer.drawRoundedRect(cardX, cardY, cardW, cardH, 1, 14, true);
 
   const int covW = 132, covH = 198;
   const int covX = cardX + 16, covY = cardY + (cardH - covH) / 2;
@@ -1398,6 +1413,7 @@ void HomeActivity::renderZenixDashboard() {
     for (size_t i = startIdx; i < recentBooks.size(); ++i) {
       const int idx = static_cast<int>(i);
       anyPool.push_back(idx);
+      if (X4ProRuntime::isBookFinished(recentBooks[i].path)) continue;
       bool matchedRel = false;
       if (!curSeries.empty()) {
         int bVol = -1;
@@ -1439,6 +1455,7 @@ void HomeActivity::renderZenixDashboard() {
     else if (!aPool.empty()) { pickIdx[0] = aPool[0]; pickReason[0] = 1; }
     else if (!gPool.empty()) { pickIdx[0] = gPool[0]; pickReason[0] = 3; }
     else if (!dPool.empty()) { pickIdx[0] = dPool[0]; pickReason[0] = 0; }
+    else if (!anyPool.empty()) { pickIdx[0] = anyPool[0]; pickReason[0] = 0; }
 
     // Slot 1 (Right): Variety / Discovery — prefer a different reason than Slot 0
     if (pickIdx[0] >= 0) {
@@ -1477,9 +1494,11 @@ void HomeActivity::renderZenixDashboard() {
   const int lh10 = zenixLineH(renderer, UI_10_FONT_ID);
   gZenixPickIdx[0] = pickIdx[0];
   gZenixPickIdx[1] = pickIdx[1];
+  // Open editorial layout: subtle top hairline + center divider (zero heavy boxes competing with Hero card)
+  renderer.drawLine(16, sugY - 4, w - 16, sugY - 4, true);
+  renderer.drawLine(w / 2, sugY + 12, w / 2, sugY + sugH - 12, true);
   for (int i = 0; i < 2; ++i) {
     const int cx = 16 + i * (sugW + 12);
-    renderer.drawRoundedRect(cx, sugY, sugW, sugH, 2, 12, true);
     if (pickIdx[i] >= 0) {
       const auto& b = recentBooks[static_cast<size_t>(pickIdx[i])];
       const int mcW = 72, mcH = 108;
@@ -1492,8 +1511,8 @@ void HomeActivity::renderZenixDashboard() {
       const std::string bShort = renderer.truncatedText(SMALL_FONT_ID, badge, tw - 12, EpdFontFamily::BOLD);
       const int badgeW = std::min(tw, renderer.getTextWidth(SMALL_FONT_ID, bShort.c_str(), EpdFontFamily::BOLD) + 16);
       const int badgeH = lhSm + 6;
-      renderer.fillRoundedRect(tx, sugY + 14, badgeW, badgeH, 8, Color::Black);
-      drawZenixPillText(renderer, SMALL_FONT_ID, tx, sugY + 14, badgeW, badgeH, bShort.c_str(), false, EpdFontFamily::BOLD);
+      renderer.drawRoundedRect(tx, sugY + 14, badgeW, badgeH, 1, 8, true);
+      drawZenixPillText(renderer, SMALL_FONT_ID, tx, sugY + 14, badgeW, badgeH, bShort.c_str(), true, EpdFontFamily::REGULAR);
 
       int ty = sugY + 14 + badgeH + 6;
       drawZenixWrappedLines(renderer, UI_10_FONT_ID, tx, ty, tw, b.title, 2, EpdFontFamily::BOLD);
@@ -2186,8 +2205,8 @@ void HomeActivity::renderZenixRecentFav() {
 
 void HomeActivity::renderZenixMorePopup() {
   const int w = renderer.getScreenWidth();
-  const int pw = 308, ph = 516;
-  const int px = w - pw - 12, py = 198;
+  const int pw = 308, ph = 440;
+  const int px = w - pw - 12, py = 274;
   const auto& st = X4ProRuntime::state();
   renderer.fillRoundedRect(px + 3, py + 3, pw, ph, 14, Color::Black);
   renderer.fillRoundedRect(px, py, pw, ph, 14, Color::White);
@@ -2203,14 +2222,14 @@ void HomeActivity::renderZenixMorePopup() {
   }
 
   const std::string pomoItem = std::string("Pomodoro: ") + X4ProRuntime::pomodoroValueLabel();
-  const char* items[12] = {"Sách đọc gần đây", "Duyệt tệp", "Truyền tệp", "Thống kê đọc",
+  const char* items[10] = {"Sách đọc gần đây", "Duyệt tệp", "Thống kê đọc",
                            "Từ vựng SRS", "Lịch sử tra từ", pomoItem.c_str(),
                            "Cập nhật thời tiết", "Sao lưu / Khôi phục",
-                           "Plugin / OPDS", "Về giao diện Lyra", "Cài đặt"};
+                           "Về giao diện Lyra", "Cài đặt"};
   const int rowH = 38;
   const int lh12 = zenixLineH(renderer, UI_12_FONT_ID);
   const int textOffY = (rowH - lh12) / 2;
-  for (int i = 0; i < 12; ++i) {
+  for (int i = 0; i < 10; ++i) {
     const int iy = py + 52 + i * rowH;
     renderer.drawLine(px + 14, iy, px + pw - 14, iy, true);
 
@@ -2226,28 +2245,22 @@ void HomeActivity::renderZenixMorePopup() {
         renderer.drawRect(ix, icy + 4, 14, 9, true);
         renderer.drawRect(ix, icy + 2, 6, 3, true);
         break;
-      case 2:  // Transfer arrows
-        renderer.drawLine(ix + 2, icy + 4, ix + 12, icy + 4, true);
-        renderer.drawLine(ix + 9, icy + 1, ix + 12, icy + 4, true);
-        renderer.drawLine(ix + 2, icy + 10, ix + 12, icy + 10, true);
-        renderer.drawLine(ix + 2, icy + 10, ix + 5, icy + 13, true);
-        break;
-      case 3:  // Stats bars
+      case 2:  // Stats bars
         renderer.fillRect(ix + 1, icy + 7, 3, 6, true);
         renderer.fillRect(ix + 6, icy + 2, 3, 11, true);
         renderer.fillRect(ix + 11, icy + 5, 3, 8, true);
         break;
-      case 4:  // Vocab stacked cards
+      case 3:  // Vocab stacked cards
         renderer.drawRect(ix, icy + 4, 10, 9, true);
         renderer.fillRect(ix + 4, icy + 1, 10, 9, false);
         renderer.drawRect(ix + 4, icy + 1, 10, 9, true);
         break;
-      case 5:  // Dict history lines
+      case 4:  // Dict history lines
         renderer.drawLine(ix + 1, icy + 3, ix + 13, icy + 3, true);
         renderer.drawLine(ix + 1, icy + 7, ix + 10, icy + 7, true);
         renderer.drawLine(ix + 1, icy + 11, ix + 13, icy + 11, true);
         break;
-      case 6:  // Pomodoro timer ring (+ filled dot when active)
+      case 5:  // Pomodoro timer ring (+ filled dot when active)
         renderer.drawRoundedRect(ix + 1, icy + 1, 12, 12, 1, 6, true);
         if (st.pomoRunning && st.pomoMinutes > 0) {
           renderer.fillRect(ix + 5, icy + 5, 4, 4, true);
@@ -2256,31 +2269,25 @@ void HomeActivity::renderZenixMorePopup() {
           renderer.drawLine(ix + 7, icy + 7, ix + 10, icy + 7, true);
         }
         break;
-      case 7:  // Weather sun circle
+      case 6:  // Weather sun circle
         renderer.drawRoundedRect(ix + 3, icy + 3, 8, 8, 1, 4, true);
         renderer.drawLine(ix + 7, icy, ix + 7, icy + 2, true);
         renderer.drawLine(ix + 7, icy + 12, ix + 7, icy + 14, true);
         renderer.drawLine(ix, icy + 7, ix + 2, icy + 7, true);
         renderer.drawLine(ix + 12, icy + 7, ix + 14, icy + 7, true);
         break;
-      case 8:  // Backup box
+      case 7:  // Backup box
         renderer.drawRect(ix + 1, icy + 2, 12, 10, true);
         renderer.drawLine(ix + 7, icy + 4, ix + 7, icy + 10, true);
         renderer.drawLine(ix + 4, icy + 7, ix + 7, icy + 10, true);
         renderer.drawLine(ix + 10, icy + 7, ix + 7, icy + 10, true);
         break;
-      case 9:  // Plugins 2x2 grid
-        renderer.drawRect(ix + 1, icy + 1, 5, 5, true);
-        renderer.drawRect(ix + 8, icy + 1, 5, 5, true);
-        renderer.drawRect(ix + 1, icy + 8, 5, 5, true);
-        renderer.fillRect(ix + 8, icy + 8, 5, 5, true);
-        break;
-      case 10:  // Switch back to Lyra
+      case 8:  // Switch back to Lyra
         renderer.drawRoundedRect(ix + 1, icy + 2, 12, 10, 1, 2, true);
         renderer.drawLine(ix + 4, icy + 7, ix + 10, icy + 7, true);
         renderer.drawLine(ix + 4, icy + 7, ix + 6, icy + 5, true);
         break;
-      case 11:  // Settings sliders
+      case 9:  // Settings sliders
         renderer.drawLine(ix + 1, icy + 4, ix + 13, icy + 4, true);
         renderer.fillRect(ix + 4, icy + 2, 3, 5, true);
         renderer.drawLine(ix + 1, icy + 10, ix + 13, icy + 10, true);
@@ -2325,8 +2332,8 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
     return true;
   }
   if (zenixMoreOpen) {
-    const int pw = 308, ph = 516;
-    const int px = w - pw - 12, py = 198;
+    const int pw = 308, ph = 440;
+    const int px = w - pw - 12, py = 274;
     if (tx >= px && tx <= px + pw && ty >= py + 52 && ty <= py + ph) {
       const int row = (ty - (py + 52)) / 38;
       zenixMoreOpen = false;
@@ -2334,18 +2341,17 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
       switch (row) {
         case 0: zenixRecentFavOnly = false; zenixView = ZenixView::RecentFav; requestUpdate(); return true;
         case 1: onFileBrowserOpen(); return true;
-        case 2: onFileTransferOpen(); return true;
-        case 3: zenixView = ZenixView::Stats; requestUpdate(); return true;
-        case 4: loadZenixVocab(); zenixView = ZenixView::Vocab; requestUpdate(); return true;
-        case 5: gZenixDictHistOpen = true; requestUpdate(); return true;
-        case 6: {
+        case 2: zenixView = ZenixView::Stats; requestUpdate(); return true;
+        case 3: loadZenixVocab(); zenixView = ZenixView::Vocab; requestUpdate(); return true;
+        case 4: gZenixDictHistOpen = true; requestUpdate(); return true;
+        case 5: {
           X4ProRuntime::cyclePomodoro(millis());
           gZenixToast = std::string("Pomodoro: ") + X4ProRuntime::pomodoroValueLabel();
           gZenixToastUntilMs = millis() + 3000;
           requestUpdate();
           return true;
         }
-        case 7: {
+        case 6: {
           {
             const int tw = w - 64;
             const int th = 44;
@@ -2365,10 +2371,9 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
           requestUpdate();
           return true;
         }
-        case 8: zenixBackupStatus.clear(); zenixView = ZenixView::Backup; requestUpdate(); return true;
-        case 9: if (hasPlugins) onPluginsOpen(); else onOpdsBrowserOpen(); return true;
-        case 10: SETTINGS.uiTheme = CrossPointSettings::UI_THEME::LYRA; SETTINGS.saveToFile(); UITheme::getInstance().reload(); requestUpdate(); return true;
-        case 11: onSettingsOpen(); return true;
+        case 7: zenixBackupStatus.clear(); zenixView = ZenixView::Backup; requestUpdate(); return true;
+        case 8: SETTINGS.uiTheme = CrossPointSettings::UI_THEME::LYRA; SETTINGS.saveToFile(); UITheme::getInstance().reload(); requestUpdate(); return true;
+        case 9: onSettingsOpen(); return true;
         default: break;
       }
     }
