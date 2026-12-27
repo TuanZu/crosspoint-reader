@@ -12,7 +12,7 @@ on:
         description: "Phiên bản ghi trong tên file .bin"
         required: false
         type: string
-        default: "2.1.0-personal-v45"
+        default: "2.1.0-personal-v51"
   push:
     branches:
       - main
@@ -165,6 +165,38 @@ jobs:
           python -m pip install --upgrade pip
           pip install platformio
 
+      - name: Pre-flight QA & regression guards
+        run: |
+          set -e
+          for h in ubuntu_8_regular ubuntu_10_regular ubuntu_10_bold ubuntu_12_regular ubuntu_12_bold; do
+            grep -q "static const EpdFontData ${h} =" "lib/EpdFont/builtinFonts/${h}.h"
+          done
+          grep -q "drawZenixCoverFrame" src/activities/home/HomeActivity.cpp
+          grep -q "isBookFinished" src/activities/home/HomeActivity.cpp
+          grep -q "sZenixFastRefreshCount" src/activities/home/HomeActivity.cpp
+          if grep -q "Truyền tệp" src/activities/home/HomeActivity.cpp; then
+            echo "ERROR: Truyền tệp should not be in HomeActivity.cpp More popup!"
+            exit 1
+          fi
+          if grep -q "Plugin / OPDS" src/activities/home/HomeActivity.cpp; then
+            echo "ERROR: Plugin / OPDS should not be in HomeActivity.cpp More popup!"
+            exit 1
+          fi
+          grep -q "drawZenixHugeDate" src/activities/boot_sleep/SleepActivity.cpp
+          grep -q "UI_12_FONT_ID, 142, yrLabel" src/activities/boot_sleep/SleepActivity.cpp
+          grep -q "inline bool isBookFinished" src/custom/x4pro_runtime.h
+          python3 - << 'QA_PY'
+          import sys
+          for p in ["src/custom/x4pro_runtime.h", "src/activities/home/HomeActivity.cpp", "src/activities/boot_sleep/SleepActivity.cpp"]:
+              b = open(p, "rb").read()
+              if b"\r" in b:
+                  sys.exit(f"ERROR: raw CR byte in {p}")
+              if b"\x00" in b:
+                  sys.exit(f"ERROR: NUL byte in {p}")
+          QA_PY
+          grep -q "{'-'" src/activities/boot_sleep/SleepActivity.cpp
+          echo "Pre-flight QA guards: PASS"
+
       - name: Build x4pro firmware
         run: |
           pio run -e x4pro-gh_release
@@ -174,7 +206,7 @@ jobs:
       - name: Verify binary safety, checksum & size limit
         env:
           MAX_MB: ${{ inputs.max_firmware_mb || '6.20' }}
-          CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v45' }}
+          CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v51' }}
         run: |
           python3 - << 'PY'
           import os, struct, hashlib, shutil, sys
