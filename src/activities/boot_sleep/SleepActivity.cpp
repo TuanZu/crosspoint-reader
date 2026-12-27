@@ -1126,7 +1126,7 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
   const int lh10 = renderer.getLineHeight(UI_10_FONT_ID) > 0 ? renderer.getLineHeight(UI_10_FONT_ID) : 16;
   const int lh12 = renderer.getLineHeight(UI_12_FONT_ID) > 0 ? renderer.getLineHeight(UI_12_FONT_ID) : 20;
 
-  renderer.drawText(UI_10_FONT_ID, 20, 14, "CrossPoint", true);
+  renderer.drawText(SMALL_FONT_ID, 20, 14, "CrossPoint", true);
   const time_t nowSec = time(nullptr);
   const bool rtcOk = X4ProRuntime::isRtcValid(nowSec);
   char dayLabel[24] = "";
@@ -1141,8 +1141,8 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
     snprintf(yrLabel, sizeof(yrLabel), "%04d", localTm.tm_year + 1900);
     char updBuf[32];
     snprintf(updBuf, sizeof(updBuf), "Cập nhật %02d:%02d", localTm.tm_hour, localTm.tm_min);
-    const int uw = renderer.getTextWidth(UI_10_FONT_ID, updBuf);
-    renderer.drawText(UI_10_FONT_ID, w - 20 - uw, 14, updBuf, true);
+    const int uw = renderer.getTextWidth(SMALL_FONT_ID, updBuf);
+    renderer.drawText(SMALL_FONT_ID, w - 20 - uw, 14, updBuf, true);
   }
 
   if (dayLabel[0] != '\0') renderer.drawCenteredText(UI_12_FONT_ID, 56, dayLabel, true, EpdFontFamily::BOLD);
@@ -1193,17 +1193,17 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
   renderer.drawText(UI_10_FONT_ID, 58 - rpw / 2, ringCy - lh10 / 2, rpBuf, true, EpdFontFamily::BOLD);
 
   int ly = cardY + 18;
-  renderer.drawText(UI_10_FONT_ID, 94, ly, "ĐỌC SÁCH", true);
+  renderer.drawText(SMALL_FONT_ID, 94, ly, "ĐỌC SÁCH", true);
   ly += lh10 + 6;
   char rmBuf[32];
   snprintf(rmBuf, sizeof(rmBuf), "%lu/%lu phút", static_cast<unsigned long>(st.todayMinutes),
            static_cast<unsigned long>(st.dailyGoalMinutes));
-  const std::string rmShort = renderer.truncatedText(UI_12_FONT_ID, rmBuf, txtMaxW, EpdFontFamily::BOLD);
-  renderer.drawText(UI_12_FONT_ID, 94, ly, rmShort.c_str(), true, EpdFontFamily::BOLD);
+  const std::string rmShort = renderer.truncatedText(UI_10_FONT_ID, rmBuf, txtMaxW, EpdFontFamily::BOLD);
+  renderer.drawText(UI_10_FONT_ID, 94, ly, rmShort.c_str(), true, EpdFontFamily::BOLD);
   char stkBuf[40];
-  snprintf(stkBuf, sizeof(stkBuf), "Hôm nay · Chuỗi %lu ngày", static_cast<unsigned long>(st.streakDays));
-  const std::string stkShort = renderer.truncatedText(UI_10_FONT_ID, stkBuf, cardW - 28);
-  renderer.drawText(UI_10_FONT_ID, 34, cardY + cardH - lh10 - 12, stkShort.c_str(), true);
+  snprintf(stkBuf, sizeof(stkBuf), "Chuỗi %lu ngày", static_cast<unsigned long>(st.streakDays));
+  const std::string stkShort = renderer.truncatedText(SMALL_FONT_ID, stkBuf, cardW - 28);
+  renderer.drawText(SMALL_FONT_ID, 34, cardY + cardH - lh10 - 10, stkShort.c_str(), true);
 
   const int rx = 20 + cardW + 12;
   const uint32_t vCount = countVocabTsvWords();
@@ -1218,26 +1218,26 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
   renderer.drawText(UI_12_FONT_ID, rx + 38 - vnw / 2, ringCy - lh12 / 2, vnBuf, true, EpdFontFamily::BOLD);
 
   int ry = cardY + 18;
-  renderer.drawText(UI_10_FONT_ID, rx + 74, ry, "TỪ VỰNG", true);
+  renderer.drawText(SMALL_FONT_ID, rx + 74, ry, "TỪ VỰNG", true);
   ry += lh10 + 6;
   char vlBuf[32];
   snprintf(vlBuf, sizeof(vlBuf), "%lu cần ôn", static_cast<unsigned long>(vDue));
-  const std::string vlShort = renderer.truncatedText(UI_12_FONT_ID, vlBuf, txtMaxW, EpdFontFamily::BOLD);
-  renderer.drawText(UI_12_FONT_ID, rx + 74, ry, vlShort.c_str(), true, EpdFontFamily::BOLD);
+  const std::string vlShort = renderer.truncatedText(UI_10_FONT_ID, vlBuf, txtMaxW, EpdFontFamily::BOLD);
+  renderer.drawText(UI_10_FONT_ID, rx + 74, ry, vlShort.c_str(), true, EpdFontFamily::BOLD);
   char vsBuf[40];
   snprintf(vsBuf, sizeof(vsBuf), "Đã học %lu / %lu từ", static_cast<unsigned long>(vLearned),
            static_cast<unsigned long>(vCount));
-  const std::string vsShort = renderer.truncatedText(UI_10_FONT_ID, vsBuf, cardW - 28);
-  renderer.drawText(UI_10_FONT_ID, rx + 14, cardY + cardH - lh10 - 12, vsShort.c_str(), true);
+  const std::string vsShort = renderer.truncatedText(SMALL_FONT_ID, vsBuf, cardW - 28);
+  renderer.drawText(SMALL_FONT_ID, rx + 14, cardY + cardH - lh10 - 10, vsShort.c_str(), true);
 
   int curY = cardY + cardH + 26;
   const auto& books = RECENT_BOOKS.getBooks();
   if (!books.empty()) {
-    renderer.drawText(UI_10_FONT_ID, 24, curY, "ĐANG ĐỌC", true);
+    renderer.drawText(SMALL_FONT_ID, 24, curY, "ĐANG ĐỌC", true);
     curY += lh10 + 6;
-    const std::string tShort = renderer.truncatedText(NOTOSANS_16_FONT_ID, books.front().title.c_str(), w - 48,
+    const std::string tShort = renderer.truncatedText(NOTOSANS_14_FONT_ID, books.front().title.c_str(), w - 48,
                                                       EpdFontFamily::BOLD);
-    renderer.drawText(NOTOSANS_16_FONT_ID, 24, curY, tShort.c_str(), true, EpdFontFamily::BOLD);
+    renderer.drawText(NOTOSANS_14_FONT_ID, 24, curY, tShort.c_str(), true, EpdFontFamily::BOLD);
   }
 
   // Optional real highlight quote from /.crosspoint/highlights.txt or /My Clippings.txt
@@ -1250,10 +1250,10 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
     int qy = h - 220;
     if (qy < curY + 60) qy = curY + 60;
     renderer.drawLine(24, qy - 14, w - 24, qy - 14, true);
-    drawSleepWrappedLines(renderer, UI_12_FONT_ID, 24, qy, w - 48, fullQ, 4, EpdFontFamily::REGULAR);
+    drawSleepWrappedLines(renderer, UI_10_FONT_ID, 24, qy, w - 48, fullQ, 4, EpdFontFamily::REGULAR);
   }
 
-  renderer.drawCenteredText(UI_10_FONT_ID, h - 42, "Đang ngủ · bấm nút nguồn để mở", true);
+  renderer.drawCenteredText(SMALL_FONT_ID, h - 42, "Đang ngủ · bấm nút nguồn để mở", true);
 }
 }  // namespace
 

@@ -846,42 +846,68 @@ void drawZenixRing(const GfxRenderer& renderer, const int cx, const int cy, cons
   }
 }
 
+static void drawZenixCoverFrame(const GfxRenderer& renderer, const int x, const int y, const int w, const int h,
+                                const int shadowPx) {
+  // Subtle physical paperback drop shadow (right + bottom edge)
+  if (shadowPx >= 2) {
+    renderer.fillRect(x + w + 1, y + 3, 2, h - 2, true);
+    renderer.fillRect(x + 3, y + h + 1, w - 1, 2, true);
+  } else {
+    renderer.drawLine(x + w + 1, y + 2, x + w + 1, y + h + 1, true);
+    renderer.drawLine(x + 2, y + h + 1, x + w + 1, y + h + 1, true);
+  }
+  // Crisp 1px rectangular border — avoids rounded-corner clipping on rectangular bitmaps
+  renderer.drawRect(x, y, w, h, true);
+}
+
 void drawZenixCoverPlaceholder(const GfxRenderer& renderer, const int x, const int y, const int w, const int h,
                                const std::string& title) {
   renderer.fillRect(x + 1, y + 1, w - 2, h - 2, false);
-  renderer.drawRoundedRect(x, y, w, h, 2, 6, true);
-  const int spineH = std::min(h / 2 + 12, std::max(38, h - 22));
-  renderer.fillRect(x + 1, y + h - spineH - 1, w - 2, spineH, true);
+  drawZenixCoverFrame(renderer, x, y, w, h, (h >= 160) ? 2 : 1);
+  // Subtle left spine crease + top accent hairline
+  renderer.drawLine(x + 5, y + 1, x + 5, y + h - 2, true);
+  renderer.fillRect(x + 10, y + 12, std::max(8, w - 18), 2, true);
+  const int innerX = x + 9;
+  const int maxW = std::max(12, w - 14);
+  const auto fid = (h >= 140) ? UI_10_FONT_ID : SMALL_FONT_ID;
+  const int lh = zenixLineH(renderer, fid);
   if (title.empty()) {
-    const int lh = zenixLineH(renderer, UI_10_FONT_ID);
-    const int tw = renderer.getTextWidth(UI_10_FONT_ID, "Book");
-    renderer.drawText(UI_10_FONT_ID, x + (w - tw) / 2, y + h - spineH + (spineH - lh) / 2, "Book", false);
+    const int tw = renderer.getTextWidth(fid, "Sách");
+    renderer.drawText(fid, innerX + std::max(0, (maxW - tw) / 2), y + (h - lh) / 2, "Sách", true);
     return;
   }
-  const int maxW = w - 10;
-  const int lh = zenixLineH(renderer, UI_10_FONT_ID);
-  std::string line1, line2;
+  std::string line1, line2, line3;
   size_t pos = 0;
-  while (pos < title.size()) {
-    size_t sp = title.find(' ', pos);
-    const std::string word = (sp == std::string::npos) ? title.substr(pos) : title.substr(pos, sp - pos);
-    const std::string cand = line1.empty() ? word : (line1 + " " + word);
-    if (renderer.getTextWidth(UI_10_FONT_ID, cand.c_str()) <= maxW || line1.empty()) {
-      line1 = cand;
-      if (sp == std::string::npos) { pos = title.size(); break; }
-      pos = sp + 1;
-    } else {
-      break;
+  auto takeLine = [&](std::string& out, bool isLast) {
+    if (pos >= title.size()) return;
+    if (isLast) {
+      out = renderer.truncatedText(fid, title.substr(pos).c_str(), maxW);
+      pos = title.size();
+      return;
     }
-  }
-  if (pos < title.size()) {
-    line2 = renderer.truncatedText(UI_10_FONT_ID, title.substr(pos).c_str(), maxW);
-  }
-  const int startY = y + h - spineH + std::max(3, (spineH - (line2.empty() ? lh : lh * 2)) / 2);
-  renderer.drawText(UI_10_FONT_ID, x + 5, startY, line1.c_str(), false);
-  if (!line2.empty()) {
-    renderer.drawText(UI_10_FONT_ID, x + 5, startY + lh, line2.c_str(), false);
-  }
+    while (pos < title.size()) {
+      size_t sp = title.find(' ', pos);
+      const std::string word = (sp == std::string::npos) ? title.substr(pos) : title.substr(pos, sp - pos);
+      const std::string cand = out.empty() ? word : (out + " " + word);
+      if (renderer.getTextWidth(fid, cand.c_str()) <= maxW || out.empty()) {
+        out = cand;
+        if (sp == std::string::npos) { pos = title.size(); break; }
+        pos = sp + 1;
+      } else {
+        break;
+      }
+    }
+  };
+  takeLine(line1, false);
+  takeLine(line2, h < 140);
+  if (h >= 140) takeLine(line3, true);
+  const int nLines = 1 + (!line2.empty() ? 1 : 0) + (!line3.empty() ? 1 : 0);
+  const int startY = y + std::max(22, (h - nLines * lh) / 2);
+  renderer.drawText(fid, innerX, startY, line1.c_str(), true);
+  if (!line2.empty()) renderer.drawText(fid, innerX, startY + lh, line2.c_str(), true);
+  if (!line3.empty()) renderer.drawText(fid, innerX, startY + lh * 2, line3.c_str(), true);
+  // Subtle bottom rule
+  renderer.drawLine(x + 10, y + h - 12, x + w - 8, y + h - 12, true);
 }
 
 int gZenixPickIdx[2] = {-1, -1};
@@ -1053,7 +1079,8 @@ void HomeActivity::drawZenixBitmapCover(const std::string& coverPath, const int 
       Bitmap bmp(f);
       const bool ok = (bmp.parseHeaders() == BmpReaderError::Ok);
       if (ok) {
-        renderer.drawRoundedRect(x, y, w, h, 2, 6, true);
+        renderer.fillRect(x + 1, y + 1, w - 2, h - 2, false);
+        drawZenixCoverFrame(renderer, x, y, w, h, (h >= 160) ? 2 : 1);
         renderer.drawBitmap(bmp, x + 1, y + 1, w - 2, h - 2);
         f.close();
         return;
@@ -1160,21 +1187,25 @@ void HomeActivity::renderZenixDashboard() {
   if (dayName[0] != '\0') {
     const int dnw = renderer.getTextWidth(UI_10_FONT_ID, dayName);
     const int dLh = zenixLineH(renderer, UI_10_FONT_ID);
-    renderer.drawText(UI_10_FONT_ID, w - 16 - dnw, 32, dayName, true);
-    const int dw = renderer.getTextWidth(UI_12_FONT_ID, dateBuf, EpdFontFamily::BOLD);
-    renderer.drawText(UI_12_FONT_ID, w - 16 - dw, 32 + dLh + 2, dateBuf, true, EpdFontFamily::BOLD);
+    const int sLh = zenixLineH(renderer, SMALL_FONT_ID);
+    const int dnw2 = renderer.getTextWidth(SMALL_FONT_ID, dayName);
+    (void)dnw; (void)dLh;
+    renderer.drawText(SMALL_FONT_ID, w - 16 - dnw2, 28, dayName, true);
+    const int dw = renderer.getTextWidth(UI_10_FONT_ID, dateBuf, EpdFontFamily::BOLD);
+    renderer.drawText(UI_10_FONT_ID, w - 16 - dw, 28 + sLh + 2, dateBuf, true, EpdFontFamily::BOLD);
   }
 
   // 3) Hero "ĐANG ĐỌC" card
-  const int cardX = 16, cardY = 92, cardW = w - 32, cardH = 240;
+  const int cardX = 16, cardY = 96, cardW = w - 32, cardH = 236;
   renderer.drawRoundedRect(cardX, cardY, cardW, cardH, 2, 14, true);
 
-  const int covX = cardX + 14, covY = cardY + 14, covW = 128, covH = 212;
+  const int covW = 132, covH = 198;
+  const int covX = cardX + 16, covY = cardY + (cardH - covH) / 2;
   if (!recentBooks.empty()) {
     const auto& cur = recentBooks[0];
     drawZenixBitmapCover(cur.coverBmpPath, covX, covY, covW, covH, cur.title);
 
-    const int tx = covX + covW + 16;
+    const int tx = covX + covW + 18;
     const int tw = cardX + cardW - tx - 14;
     const int lh10 = zenixLineH(renderer, UI_10_FONT_ID);
     const int lh16 = zenixLineH(renderer, NOTOSANS_16_FONT_ID);
@@ -1185,16 +1216,16 @@ void HomeActivity::renderZenixDashboard() {
     const int barY = progTxtY - 14;
 
     int ty = cardY + 14;
-    renderer.drawText(UI_10_FONT_ID, tx, ty, "ĐANG ĐỌC", true);
+    renderer.drawText(SMALL_FONT_ID, tx, ty, "ĐANG ĐỌC", true);
     drawZenixHeartToggle(renderer, cardX + cardW - 30, cardY + 12, X4ProRuntime::isFavoriteBook(cur.path));
     ty += lh10 + 2;
     (void)lh16;
     drawZenixWrappedLines(renderer, NOTOSANS_14_FONT_ID, tx, ty, tw, cur.title, 2, EpdFontFamily::BOLD);
     ty += 2;
-    const int lh12Author = zenixLineH(renderer, UI_12_FONT_ID);
-    if (!cur.author.empty() && ty + lh12Author <= barY - 4) {
-      const std::string aShort = renderer.truncatedText(UI_12_FONT_ID, cur.author.c_str(), tw);
-      renderer.drawText(UI_12_FONT_ID, tx, ty, aShort.c_str(), true);
+    const int lhAuth = zenixLineH(renderer, UI_10_FONT_ID);
+    if (!cur.author.empty() && ty + lhAuth <= barY - 4) {
+      const std::string aShort = renderer.truncatedText(UI_10_FONT_ID, cur.author.c_str(), tw);
+      renderer.drawText(UI_10_FONT_ID, tx, ty, aShort.c_str(), true);
     }
 
     const int pct = std::clamp(continueReadingProgress, 0, 100);
@@ -1252,14 +1283,14 @@ void HomeActivity::renderZenixDashboard() {
   renderer.drawText(UI_10_FONT_ID, w - 16 - saw, recY + 2, seeAll, true);
 
   const int shelfY = recY + lh12 + 8;
-  const int slotW = 98, slotH = 130, gap = (w - 32 - 4 * slotW) / 3;
+  const int slotW = 96, slotH = 144, gap = (w - 32 - 4 * slotW) / 3;
   if (!zenixFavTab) {
     for (int i = 0; i < 4; ++i) {
       const int sx = 16 + i * (slotW + gap);
       if (static_cast<size_t>(i) < recentBooks.size()) {
         drawZenixBitmapCover(recentBooks[i].coverBmpPath, sx, shelfY, slotW, slotH, recentBooks[i].title);
       } else {
-        renderer.drawRoundedRect(sx, shelfY, slotW, slotH, 2, 6, true);
+        renderer.drawRect(sx, shelfY, slotW, slotH, true);
       }
     }
   } else {
@@ -1274,7 +1305,7 @@ void HomeActivity::renderZenixDashboard() {
           const auto& b = recentBooks[favIndices[static_cast<size_t>(i)]];
           drawZenixBitmapCover(b.coverBmpPath, sx, shelfY, slotW, slotH, b.title);
         } else {
-          renderer.drawRoundedRect(sx, shelfY, slotW, slotH, 2, 6, true);
+          renderer.drawRect(sx, shelfY, slotW, slotH, true);
         }
       }
     } else {
@@ -1289,27 +1320,36 @@ void HomeActivity::renderZenixDashboard() {
   const int sugHdrY = 532;
   renderer.drawText(UI_12_FONT_ID, 16, sugHdrY, "NÊN ĐỌC", true, EpdFontFamily::BOLD);
   const char* moreLbl = "Xem thêm >";
-  const int moreBtnW = std::max(108, renderer.getTextWidth(UI_10_FONT_ID, moreLbl, EpdFontFamily::REGULAR) + 26);
-  const int moreBtnH = 30;
-  const int moreBtnX = w - 16 - moreBtnW, moreBtnY = sugHdrY - 4;
-  renderer.drawRoundedRect(moreBtnX, moreBtnY, moreBtnW, moreBtnH, 2, 12, true);
-  drawZenixPillText(renderer, UI_10_FONT_ID, moreBtnX, moreBtnY, moreBtnW, moreBtnH, moreLbl, true,
-                    EpdFontFamily::REGULAR);
+  const int moreTw = renderer.getTextWidth(UI_10_FONT_ID, moreLbl);
+  renderer.drawText(UI_10_FONT_ID, w - 16 - moreTw, sugHdrY + 2, moreLbl, true);
 
   // Smart offline recommendations for recentBooks[0]:
-  // Priority: 2=Tập tiếp (same series) -> 1=Cùng tác giả -> 3=Cùng thể loại (same subfolder) -> 0=Gợi ý (random)
+  // 1) Exclude the 4 books already shown on "GẦN ĐÂY" (only allow overlap if <= 4 books loaded)
+  // 2) Deterministic daily seed (YYYYMMDD + current book hash) so suggestions stay steady all day
+  // 3) Role-split: Left = most relevant (Tập tiếp N+1 -> Cùng tác giả -> Cùng thể loại -> Đổi gió),
+  //                Right = discovery/variety (prefer a different reason & outside current folder/author)
   int pickIdx[2] = {-1, -1};
-  int pickReason[2] = {0, 0};
-  int found = 0;
+  int pickReason[2] = {0, 0};  // 2=Tập tiếp, 1=Cùng tác giả, 3=Cùng thể loại, 0=Gợi ý, 4=Đổi gió
   if (recentBooks.size() > 1) {
-    static uint32_t sRandSeed = 0;
-    if (sRandSeed == 0) {
-      const uint32_t t = static_cast<uint32_t>(time(nullptr));
-      sRandSeed = (t != 0 ? t : 123456789u) ^ static_cast<uint32_t>(millis());
+    // Stable daily seed (FNV-1a hash of date + current book path)
+    uint32_t seed = 2166136261u;
+    const time_t nowT = time(nullptr);
+    uint32_t dayKey = 20260101u;
+    if (nowT > 1700000000) {
+      struct tm* lt = localtime(&nowT);
+      if (lt) {
+        dayKey = static_cast<uint32_t>((lt->tm_year + 1900) * 10000 + (lt->tm_mon + 1) * 100 + lt->tm_mday);
+      }
+    }
+    seed ^= dayKey;
+    seed *= 16777619u;
+    for (char c : recentBooks[0].path) {
+      seed ^= static_cast<uint8_t>(c);
+      seed *= 16777619u;
     }
     auto nextRand = [&]() -> uint32_t {
-      sRandSeed = sRandSeed * 1664525u + 1013904223u;
-      return sRandSeed;
+      seed = seed * 1664525u + 1013904223u;
+      return seed;
     };
     auto shuffleVec = [&](std::vector<int>& v) {
       for (size_t i = v.size(); i > 1; --i) {
@@ -1317,73 +1357,117 @@ void HomeActivity::renderZenixDashboard() {
         std::swap(v[i - 1], v[j]);
       }
     };
-    auto alreadyPicked = [&](int idx) {
-      return (found > 0 && pickIdx[0] == idx) || (found > 1 && pickIdx[1] == idx);
-    };
-    auto takeFrom = [&](std::vector<int>& v, int reason) {
-      shuffleVec(v);
-      for (int idx : v) {
-        if (found >= 2) break;
-        if (!alreadyPicked(idx)) {
-          pickIdx[found] = idx;
-          pickReason[found] = reason;
-          ++found;
-        }
-      }
-    };
-    auto seriesPrefix = [](const std::string& t) -> std::string {
+    auto parseSeries = [](const std::string& t, int& outNum) -> std::string {
+      outNum = -1;
       for (const char* marker : {" - Tập ", " Tập ", " tập ", " Phần ", " phần ", " Vol ", " vol ", " Book "}) {
         const size_t p = t.find(marker);
-        if (p != std::string::npos && p >= 4) return t.substr(0, p);
+        if (p != std::string::npos && p >= 4) {
+          size_t np = p + strlen(marker);
+          int val = 0;
+          bool hasDigit = false;
+          while (np < t.size() && t[np] >= '0' && t[np] <= '9') {
+            val = val * 10 + (t[np] - '0');
+            hasDigit = true;
+            ++np;
+          }
+          if (hasDigit) outNum = val;
+          return t.substr(0, p);
+        }
       }
       return "";
     };
-    auto genreFolder = [](const std::string& path) -> std::string {
-      const size_t lastSlash = path.rfind('/');
+    auto genreFolder = [](const std::string& p) -> std::string {
+      const size_t lastSlash = p.rfind('/');
       if (lastSlash == std::string::npos || lastSlash == 0) return "";
-      const std::string dir = path.substr(0, lastSlash);
+      const std::string dir = p.substr(0, lastSlash);
       if (dir == "/Books" || dir == "/books" || dir == "/Sach" || dir == "/sach" || dir == "/Ebooks" || dir == "/ebooks") {
         return "";
       }
       return dir;
     };
 
-    const std::string curSeries = seriesPrefix(recentBooks[0].title);
-    if (!curSeries.empty()) {
-      std::vector<int> sPool;
-      for (size_t i = 1; i < recentBooks.size(); ++i) {
-        if (seriesPrefix(recentBooks[i].title) == curSeries) sPool.push_back(static_cast<int>(i));
-      }
-      takeFrom(sPool, 2);
-    }
+    const bool hasBeyondShelf = (recentBooks.size() > 4);
+    const size_t startIdx = hasBeyondShelf ? 4 : 1;
 
+    int curVol = -1;
+    const std::string curSeries = parseSeries(recentBooks[0].title, curVol);
     const std::string& curAuthor = recentBooks[0].author;
-    if (found < 2 && !curAuthor.empty()) {
-      std::vector<int> aPool;
-      for (size_t i = 1; i < recentBooks.size(); ++i) {
-        if (recentBooks[i].author == curAuthor) aPool.push_back(static_cast<int>(i));
-      }
-      takeFrom(aPool, 1);
-    }
-
     const std::string curGenre = genreFolder(recentBooks[0].path);
-    if (found < 2 && !curGenre.empty()) {
-      std::vector<int> gPool;
-      for (size_t i = 1; i < recentBooks.size(); ++i) {
-        if (genreFolder(recentBooks[i].path) == curGenre) gPool.push_back(static_cast<int>(i));
-      }
-      takeFrom(gPool, 3);
-    }
 
-    if (found < 2) {
-      std::vector<int> rPool;
-      const size_t startPool = (recentBooks.size() > 5) ? 4 : 1;
-      for (size_t i = startPool; i < recentBooks.size(); ++i) rPool.push_back(static_cast<int>(i));
-      takeFrom(rPool, 0);
-      if (found < 2) {
-        std::vector<int> fPool;
-        for (size_t i = 1; i < recentBooks.size(); ++i) fPool.push_back(static_cast<int>(i));
-        takeFrom(fPool, 0);
+    std::vector<int> sNextPool, sOtherPool, aPool, gPool, dPool, anyPool;
+    for (size_t i = startIdx; i < recentBooks.size(); ++i) {
+      const int idx = static_cast<int>(i);
+      anyPool.push_back(idx);
+      bool matchedRel = false;
+      if (!curSeries.empty()) {
+        int bVol = -1;
+        if (parseSeries(recentBooks[i].title, bVol) == curSeries) {
+          if (curVol > 0 && bVol == curVol + 1) sNextPool.push_back(idx);
+          else sOtherPool.push_back(idx);
+          matchedRel = true;
+        }
+      }
+      if (!matchedRel && !curAuthor.empty() && recentBooks[i].author == curAuthor) {
+        aPool.push_back(idx);
+        matchedRel = true;
+      }
+      if (!matchedRel && !curGenre.empty() && genreFolder(recentBooks[i].path) == curGenre) {
+        gPool.push_back(idx);
+        matchedRel = true;
+      }
+      if (!matchedRel) {
+        dPool.push_back(idx);
+      }
+    }
+    shuffleVec(sNextPool);
+    shuffleVec(sOtherPool);
+    shuffleVec(aPool);
+    shuffleVec(gPool);
+    shuffleVec(dPool);
+    shuffleVec(anyPool);
+
+    auto pickFirst = [&](const std::vector<int>& pool, int avoidIdx) -> int {
+      for (int idx : pool) {
+        if (idx != avoidIdx) return idx;
+      }
+      return -1;
+    };
+
+    // Slot 0 (Left): Most relevant (Tập tiếp N+1 -> Tập khác -> Cùng tác giả -> Cùng thể loại -> Đổi gió)
+    if (!sNextPool.empty()) { pickIdx[0] = sNextPool[0]; pickReason[0] = 2; }
+    else if (!sOtherPool.empty()) { pickIdx[0] = sOtherPool[0]; pickReason[0] = 2; }
+    else if (!aPool.empty()) { pickIdx[0] = aPool[0]; pickReason[0] = 1; }
+    else if (!gPool.empty()) { pickIdx[0] = gPool[0]; pickReason[0] = 3; }
+    else if (!dPool.empty()) { pickIdx[0] = dPool[0]; pickReason[0] = 0; }
+
+    // Slot 1 (Right): Variety / Discovery — prefer a different reason than Slot 0
+    if (pickIdx[0] >= 0) {
+      if (pickReason[0] != 4 && !dPool.empty() && pickReason[0] != 0) {
+        const int c = pickFirst(dPool, pickIdx[0]);
+        if (c >= 0) { pickIdx[1] = c; pickReason[1] = 4; }
+      }
+      if (pickIdx[1] < 0 && pickReason[0] != 2 && !sNextPool.empty()) {
+        const int c = pickFirst(sNextPool, pickIdx[0]);
+        if (c >= 0) { pickIdx[1] = c; pickReason[1] = 2; }
+      }
+      if (pickIdx[1] < 0 && pickReason[0] != 1 && !aPool.empty()) {
+        const int c = pickFirst(aPool, pickIdx[0]);
+        if (c >= 0) { pickIdx[1] = c; pickReason[1] = 1; }
+      }
+      if (pickIdx[1] < 0 && pickReason[0] != 3 && !gPool.empty()) {
+        const int c = pickFirst(gPool, pickIdx[0]);
+        if (c >= 0) { pickIdx[1] = c; pickReason[1] = 3; }
+      }
+      if (pickIdx[1] < 0) {
+        const int c = pickFirst(anyPool, pickIdx[0]);
+        if (c >= 0) { pickIdx[1] = c; pickReason[1] = 0; }
+      }
+      // Final fallback if only <= 4 books had non-shelf items
+      if (pickIdx[1] < 0 && hasBeyondShelf) {
+        for (size_t i = 1; i < recentBooks.size(); ++i) {
+          const int idx = static_cast<int>(i);
+          if (idx != pickIdx[0]) { pickIdx[1] = idx; pickReason[1] = 0; break; }
+        }
       }
     }
   }
@@ -1398,23 +1482,25 @@ void HomeActivity::renderZenixDashboard() {
     renderer.drawRoundedRect(cx, sugY, sugW, sugH, 2, 12, true);
     if (pickIdx[i] >= 0) {
       const auto& b = recentBooks[static_cast<size_t>(pickIdx[i])];
-      const int mcW = 68, mcH = 112;
+      const int mcW = 72, mcH = 108;
       drawZenixBitmapCover(b.coverBmpPath, cx + 10, sugY + (sugH - mcH) / 2, mcW, mcH, b.title);
 
-      const int tx = cx + mcW + 18;
+      const int tx = cx + mcW + 22;
       const int tw = cx + sugW - tx - 8;
-      const char* badge = (pickReason[i] == 2) ? "Tập tiếp" : (pickReason[i] == 1 ? "Cùng tác giả" : (pickReason[i] == 3 ? "Cùng thể loại" : "Gợi ý"));
-      const int badgeW = std::min(tw, renderer.getTextWidth(UI_10_FONT_ID, badge, EpdFontFamily::BOLD) + 14);
-      const int badgeH = lh10 + 6;
+      const int lhSm = zenixLineH(renderer, SMALL_FONT_ID);
+      const char* badge = (pickReason[i] == 2) ? "Tập tiếp" : (pickReason[i] == 1 ? "Cùng tác giả" : (pickReason[i] == 3 ? "Cùng thể loại" : (pickReason[i] == 4 ? "Đổi gió" : "Gợi ý")));
+      const std::string bShort = renderer.truncatedText(SMALL_FONT_ID, badge, tw - 12, EpdFontFamily::BOLD);
+      const int badgeW = std::min(tw, renderer.getTextWidth(SMALL_FONT_ID, bShort.c_str(), EpdFontFamily::BOLD) + 16);
+      const int badgeH = lhSm + 6;
       renderer.fillRoundedRect(tx, sugY + 14, badgeW, badgeH, 8, Color::Black);
-      drawZenixPillText(renderer, UI_10_FONT_ID, tx, sugY + 14, badgeW, badgeH, badge, false, EpdFontFamily::BOLD);
+      drawZenixPillText(renderer, SMALL_FONT_ID, tx, sugY + 14, badgeW, badgeH, bShort.c_str(), false, EpdFontFamily::BOLD);
 
       int ty = sugY + 14 + badgeH + 6;
       drawZenixWrappedLines(renderer, UI_10_FONT_ID, tx, ty, tw, b.title, 2, EpdFontFamily::BOLD);
       ty += 2;
-      if (!b.author.empty() && ty + lh10 <= sugY + sugH - 8) {
-        const std::string aShort = renderer.truncatedText(UI_10_FONT_ID, b.author.c_str(), tw);
-        renderer.drawText(UI_10_FONT_ID, tx, ty, aShort.c_str(), true);
+      if (!b.author.empty() && ty + lhSm <= sugY + sugH - 8) {
+        const std::string aShort = renderer.truncatedText(SMALL_FONT_ID, b.author.c_str(), tw);
+        renderer.drawText(SMALL_FONT_ID, tx, ty, aShort.c_str(), true);
       }
     } else {
       const char* emptyLbl = "Thêm sách để gợi ý";
@@ -2496,7 +2582,7 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
       return true;
     }
     // 4-cover recent / favorites shelf
-    if (ty >= 372 && ty <= 518) {
+    if (ty >= 364 && ty <= 520) {
       const int idx = std::clamp((tx - 16) / ((w - 32) / 4), 0, 3);
       if (!zenixFavTab) {
         if (static_cast<size_t>(idx) < recentBooks.size()) {
