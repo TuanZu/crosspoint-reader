@@ -1507,7 +1507,7 @@ void HomeActivity::renderZenixDashboard() {
       const int tx = cx + mcW + 22;
       const int tw = cx + sugW - tx - 8;
       const int lhSm = zenixLineH(renderer, SMALL_FONT_ID);
-      const char* badge = (pickReason[i] == 2) ? "Tập tiếp" : (pickReason[i] == 1 ? "Cùng tác giả" : (pickReason[i] == 3 ? "Cùng thể loại" : (pickReason[i] == 4 ? "Đổi gió" : "Gợi ý")));
+      const char* badge = (pickReason[i] == 2) ? "Tập tiếp" : (pickReason[i] == 1 ? "Cùng tác giả" : (pickReason[i] == 3 ? "Cùng loại" : (pickReason[i] == 4 ? "Đổi gió" : "Gợi ý")));
       const std::string bShort = renderer.truncatedText(SMALL_FONT_ID, badge, tw - 12, EpdFontFamily::BOLD);
       const int badgeW = std::min(tw, renderer.getTextWidth(SMALL_FONT_ID, bShort.c_str(), EpdFontFamily::BOLD) + 16);
       const int badgeH = lhSm + 6;
@@ -1740,14 +1740,14 @@ void HomeActivity::renderZenixStats() {
   const int lh12 = zenixLineH(renderer, UI_12_FONT_ID);
   const int lh14 = zenixLineH(renderer, NOTOSANS_14_FONT_ID);
   const int lh16 = zenixLineH(renderer, NOTOSANS_16_FONT_ID);
-  int sy = 76;
+  int sy = 70;
   renderer.drawText(UI_10_FONT_ID, 162, sy, "HÔM NAY", true);
-  sy += lh10 + 4;
+  sy += lh10 + 2;
   char todayBuf[48];
   snprintf(todayBuf, sizeof(todayBuf), "%lu / %lu phút", static_cast<unsigned long>(st.todayMinutes),
            static_cast<unsigned long>(st.dailyGoalMinutes));
   renderer.drawText(NOTOSANS_16_FONT_ID, 162, sy, todayBuf, true, EpdFontFamily::BOLD);
-  sy += lh16 + 10;
+  sy += lh16 + 6;
   char pgBuf[64];
   if (st.todayMinutes > 0 && st.todayPages > 0) {
     const uint32_t ppm10 = (st.todayPages * 10UL) / st.todayMinutes;
@@ -1758,14 +1758,14 @@ void HomeActivity::renderZenixStats() {
   } else {
     snprintf(pgBuf, sizeof(pgBuf), "%lu trang", static_cast<unsigned long>(st.todayPages));
   }
-  const std::string pgFit = renderer.truncatedText(UI_12_FONT_ID, pgBuf, w - 178);
-  renderer.drawText(UI_12_FONT_ID, 162, sy, pgFit.c_str(), true);
+  const std::string pgFit = renderer.truncatedText(UI_10_FONT_ID, pgBuf, w - 178);
+  renderer.drawText(UI_10_FONT_ID, 162, sy, pgFit.c_str(), true);
   if (st.todayMinutes > 0 && st.todayPages > 0) {
     const uint32_t estWpm = (st.todayPages * 250UL) / st.todayMinutes;
     char wpmBuf[48];
-    snprintf(wpmBuf, sizeof(wpmBuf), "Tốc độ ước tính: ~%lu WPM", static_cast<unsigned long>(estWpm));
+    snprintf(wpmBuf, sizeof(wpmBuf), "Ước tính: ~%lu WPM", static_cast<unsigned long>(estWpm));
     const std::string wpmFit = renderer.truncatedText(UI_10_FONT_ID, wpmBuf, w - 178);
-    renderer.drawText(UI_10_FONT_ID, 162, sy + lh12 + 4, wpmFit.c_str(), true);
+    renderer.drawText(UI_10_FONT_ID, 162, sy + lh10 + 4, wpmFit.c_str(), true);
   }
 
   uint32_t total7 = 0;
@@ -1774,7 +1774,7 @@ void HomeActivity::renderZenixStats() {
   const uint32_t monthMins = std::max(st.monthMinutes, total7);
   const uint32_t yearMins = std::max(st.yearMinutes, monthMins);
 
-  const char* titles[6] = {"Chuỗi hiện tại", "Kỷ lục", "Tổng 7 ngày", "Trung bình mỗi ngày", "Tháng này", "Năm nay"};
+  const char* titles[6] = {"Chuỗi hiện tại", "Kỷ lục", "Tổng 7 ngày", "TB mỗi ngày", "Tháng này", "Năm nay"};
   char vals[6][32];
   snprintf(vals[0], sizeof(vals[0]), "%lu", static_cast<unsigned long>(st.streakDays));
   snprintf(vals[1], sizeof(vals[1]), "%lu", static_cast<unsigned long>(st.bestStreak));
@@ -1793,18 +1793,19 @@ void HomeActivity::renderZenixStats() {
     strncat(vals[5], suffix, sizeof(vals[5]) - strlen(vals[5]) - 1);
   }
 
-  const int cw = (w - 44) / 2, ch = 82;
-  const int cardBlockH = lh14 + 4 + lh10;
+  const int cw = (w - 44) / 2, ch = 76;
+  const int cardBlockH = lh12 + 4 + lh10;
   const int topPad = std::max(4, (ch - cardBlockH) / 2);
+  (void)lh14;
   for (int i = 0; i < 6; ++i) {
     const int col = i % 2, row = i / 2;
     const int x = 16 + col * (cw + 12);
-    const int y = 204 + row * (ch + 8);
-    renderer.drawRoundedRect(x, y, cw, ch, 2, 12, true);
-    const std::string vShort = renderer.truncatedText(NOTOSANS_14_FONT_ID, vals[i], cw - 24, EpdFontFamily::BOLD);
+    const int y = 224 + row * (ch + 8);
+    renderer.drawRoundedRect(x, y, cw, ch, 1, 12, true);
+    const std::string vShort = renderer.truncatedText(UI_12_FONT_ID, vals[i], cw - 24, EpdFontFamily::BOLD);
     const std::string tShort = renderer.truncatedText(UI_10_FONT_ID, titles[i], cw - 24);
-    renderer.drawText(NOTOSANS_14_FONT_ID, x + 14, y + topPad, vShort.c_str(), true, EpdFontFamily::BOLD);
-    renderer.drawText(UI_10_FONT_ID, x + 14, y + topPad + lh14 + 4, tShort.c_str(), true);
+    renderer.drawText(UI_12_FONT_ID, x + 14, y + topPad, vShort.c_str(), true, EpdFontFamily::BOLD);
+    renderer.drawText(UI_10_FONT_ID, x + 14, y + topPad + lh12 + 4, tShort.c_str(), true);
   }
 
   const int chartHdrY = 486;
