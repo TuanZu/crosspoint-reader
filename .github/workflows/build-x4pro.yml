@@ -62,7 +62,6 @@ jobs:
           overlay src/components/UITheme.cpp src/components/UITheme.cpp
           overlay $A/settings/SettingsActivity.cpp $A/settings/SettingsActivity.cpp
           overlay $A/home/HomeActivity.cpp $A/home/HomeActivity.cpp
-          overlay $A/library/LibraryListActivity.h $A/library/LibraryListActivity.h
           overlay $A/library/LibraryListActivity.cpp $A/library/LibraryListActivity.cpp
           overlay $A/boot_sleep/SleepActivity.cpp $A/boot_sleep/SleepActivity.cpp
           overlay $A/reader/EpubReaderActivity.cpp $A/reader/EpubReaderActivity.cpp
