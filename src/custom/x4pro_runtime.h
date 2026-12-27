@@ -95,7 +95,17 @@ inline bool isRtcValid(time_t nowSec) {
 inline uint32_t currentEpochDay() {
   const time_t nowSec = time(nullptr);
   if (!isRtcValid(nowSec)) return 0;
-  return static_cast<uint32_t>(nowSec / 86400);
+  // Day number of the LOCAL calendar date, so the day rolls at local midnight
+  // (nowSec / 86400 rolled at 00:00 UTC = 07:00 in Vietnam).
+  struct tm t {};
+  localtime_r(&nowSec, &t);
+  const int y = t.tm_year + 1900 - (t.tm_mon < 2 ? 1 : 0);
+  const int m = t.tm_mon + 1;
+  const int era = y / 400;
+  const int yoe = y - era * 400;
+  const int doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + t.tm_mday - 1;
+  const int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return static_cast<uint32_t>(era * 146097 + doe - 719468);
 }
 
 inline void loadConfigs() {
@@ -435,9 +445,14 @@ inline void cyclePomodoro(uint32_t nowMs) {
   }
 }
 
+inline uint8_t& pomodoroNotice() {
+  static uint8_t n = 0;  // 1 = focus finished, 2 = break finished
+  return n;
+}
+
 inline void tickPomodoro(uint32_t nowMs) {
   auto& s = state();
-  if (!s.pomoRunning) return;
+  if (!s.pomoRunning || s.pomoMinutes == 0) return;
   if (s.pomoLastTickMs == 0 || nowMs <= s.pomoLastTickMs) {
     s.pomoLastTickMs = nowMs;
     return;
@@ -446,15 +461,12 @@ inline void tickPomodoro(uint32_t nowMs) {
   if (elapsedSec == 0) return;
   s.pomoLastTickMs += elapsedSec * 1000UL;
 
+  // Carry the overshoot across phases: Home may not have ticked for a long time.
   s.pomoRemainSec -= static_cast<int32_t>(elapsedSec);
-  if (s.pomoRemainSec <= 0) {
-    if (!s.pomoInBreak) {
-      s.pomoInBreak = true;
-      s.pomoRemainSec = 5 * 60;  // 5-minute break
-    } else {
-      s.pomoInBreak = false;
-      s.pomoRemainSec = static_cast<int32_t>(s.pomoMinutes) * 60;
-    }
+  while (s.pomoRemainSec <= 0) {
+    pomodoroNotice() = s.pomoInBreak ? 2 : 1;
+    s.pomoInBreak = !s.pomoInBreak;
+    s.pomoRemainSec += s.pomoInBreak ? 5 * 60 : static_cast<int32_t>(s.pomoMinutes) * 60;
   }
 }
 
@@ -741,6 +753,8 @@ inline bool loadRandomHighlightQuote(std::string& quoteOut, std::string& bookOut
 // ---------------------------------------------------------------------------
 inline constexpr char FAVORITES_PATH[] = "/.crosspoint/favorites.txt";
 inline constexpr char VOCAB_SRS_PATH[] = "/.crosspoint/vocab_srs.tsv";
+// Must cover the whole file: saveVocabSrs() rewrites it from what was loaded.
+inline constexpr size_t VOCAB_SRS_MAX_BYTES = 131072;
 
 inline std::vector<std::string>& favoritesList() {
   static std::vector<std::string> favs;
@@ -847,7 +861,7 @@ inline void loadVocabSrs() {
   std::string data;
   char chunk[512];
   size_t total = 0;
-  while (total < 16384) {
+  while (total < VOCAB_SRS_MAX_BYTES) {
     const int n = f.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
     if (n <= 0) break;
     data.append(chunk, static_cast<size_t>(n));
@@ -1124,7 +1138,7 @@ inline bool exportPersonalBackup(std::string& statusOut) {
   wrSection("STATS", readSmallFileText(STATS_PATH, 1024));
   wrSection("FAVS", readSmallFileText(FAVORITES_PATH, 8192));
   wrSection("FINISHED", readSmallFileText(FINISHED_BOOKS_PATH, 8192));
-  wrSection("SRS", readSmallFileText(VOCAB_SRS_PATH, 16384));
+  wrSection("SRS", readSmallFileText(VOCAB_SRS_PATH, VOCAB_SRS_MAX_BYTES));
   wrSection("DICT_HISTORY", readSmallFileText(DICT_HISTORY_PATH, 8192));
   f.close();
   statusOut = "Đã sao lưu /.crosspoint/x4pro_backup.txt";
@@ -1132,7 +1146,7 @@ inline bool exportPersonalBackup(std::string& statusOut) {
 }
 
 inline bool importPersonalBackup(std::string& statusOut) {
-  const std::string data = readSmallFileText(BACKUP_PATH, 49152);
+  const std::string data = readSmallFileText(BACKUP_PATH, 196608);
   if (data.empty()) {
     statusOut = "Không tìm thấy x4pro_backup.txt";
     return false;
@@ -1340,6 +1354,74 @@ inline int getLastBookProgress() {
     f.close();
   }
   return cachedLastBookPct();
+}
+
+// ---------------------------------------------------------------------------
+// Time-left estimate from the reader's own pace in each book
+// Line format: path \t lastPct \t markMinutes \t sumMinutes \t sumPct
+// ---------------------------------------------------------------------------
+struct BookPace {
+  std::string path;
+  int lastPct = 0;
+  unsigned long mark = 0, sumMin = 0, sumPct = 0;
+};
+
+// Folds one observation into the record. Returns minutes left, or -1 while
+// there is not enough data to say anything.
+inline int updateBookPace(BookPace& r, int pct, unsigned long nowMin) {
+  const int dp = pct - r.lastPct;
+  if (dp < 0 || dp > 30 || nowMin < r.mark) {  // jumped around, or counter reset
+    r.lastPct = pct;
+    r.mark = nowMin;
+  } else if (dp > 0) {
+    const unsigned long dm = nowMin - r.mark;
+    // Progress without (enough) counted reading time is a jump, not reading
+    if (dm > 0) {
+      r.sumMin += dm;
+      r.sumPct += static_cast<unsigned long>(dp);
+    }
+    r.lastPct = pct;
+    r.mark = nowMin;
+  }
+  if (r.sumPct < 2 || r.sumMin < 5 || pct >= 100) return -1;
+  return static_cast<int>((100UL - pct) * r.sumMin / r.sumPct);
+}
+
+inline int estimateMinutesLeft(const std::string& path, int pct) {
+  constexpr char PACE_PATH[] = "/.crosspoint/book_pace.tsv";
+  if (path.empty() || pct < 0) return -1;
+  loadStats();
+  const unsigned long nowMin = state().yearMinutes;
+
+  BookPace cur;
+  cur.path = path;
+  cur.lastPct = pct;
+  cur.mark = nowMin;
+  std::string others;
+  int kept = 0;
+  const std::string data = readSmallFileText(PACE_PATH, 8192);
+  size_t pos = 0;
+  while (pos < data.size()) {
+    size_t eol = data.find('\n', pos);
+    if (eol == std::string::npos) eol = data.size();
+    const std::string line = data.substr(pos, eol - pos);
+    pos = eol + 1;
+    const size_t tab = line.find('\t');
+    if (tab == std::string::npos) continue;
+    if (line.compare(0, tab, path) == 0 && tab == path.size()) {
+      sscanf(line.c_str() + tab + 1, "%d\t%lu\t%lu\t%lu", &cur.lastPct, &cur.mark, &cur.sumMin, &cur.sumPct);
+    } else if (kept < 15) {
+      others += line;
+      others += '\n';
+      ++kept;
+    }
+  }
+  const int left = updateBookPace(cur, pct, nowMin);
+  char tail[80];
+  snprintf(tail, sizeof(tail), "\t%d\t%lu\t%lu\t%lu\n", cur.lastPct, cur.mark, cur.sumMin, cur.sumPct);
+  const std::string out = cur.path + tail + others;
+  if (out != data) writeSmallFileText(PACE_PATH, out);
+  return left;
 }
 
 }  // namespace X4ProRuntime
