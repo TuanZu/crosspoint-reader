@@ -2,6 +2,7 @@
 
 #include <BoardConfig.h>
 #include <FreeInkUIIcon.h>
+#include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
 #include <I18n.h>
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
@@ -43,7 +45,10 @@ constexpr unsigned long LONG_PRESS_MS = 1000;
 constexpr int RECENT_TAB = 0;
 constexpr int TITLE_TAB = 1;
 constexpr int AUTHOR_TAB = 2;
-constexpr int TAB_SLOTS = AUTHOR_TAB + 1;
+constexpr int FOLDER_TAB = 3;
+constexpr int TAB_SLOTS = FOLDER_TAB + 1;
+
+constexpr size_t MAX_FOLDER_ENTRIES = 512;
 
 constexpr bool isDescending(const library::SortOrder order) {
   return order == library::SortOrder::RecentDesc || order == library::SortOrder::TitleDesc ||
@@ -66,11 +71,12 @@ constexpr library::SortOrder orderForTab(const int tab, const uint8_t descending
 }
 
 const char* tabLabelFor(const int tab) {
+  // Not in the upstream I18n tables, which this overlay does not replace.
+  if (tab == FOLDER_TAB) return "Thư mục";
   if (tab == TITLE_TAB) return tr(STR_LIBRARY_TAB_TITLE);
   if (tab == AUTHOR_TAB) return tr(STR_LIBRARY_TAB_AUTHOR);
   return tr(STR_LIBRARY_TAB_RECENT);
 }
-
 
 // Hide system/metadata .txt files from Recent shelf and Search results.
 bool isSystemHiddenTxt(const std::string& path) {
@@ -79,8 +85,8 @@ bool isSystemHiddenTxt(const std::string& path) {
   for (char& c : name) {
     if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
   }
-  return name == "notice.txt" || name == "crash_report.txt" || name == "my clippings.txt" ||
-         name == "license.txt" || name == "readme.txt";
+  return name == "notice.txt" || name == "crash_report.txt" || name == "my clippings.txt" || name == "license.txt" ||
+         name == "readme.txt";
 }
 
 }  // namespace
@@ -233,7 +239,17 @@ void LibraryListActivity::refreshOverlap() {
 
 void LibraryListActivity::openSelectedBook() {
   std::string path;
-  if (selectedEntry() < pinnedCount()) {
+  if (folderView()) {
+    const int entry = selectedEntry();
+    if (entry >= static_cast<int>(folderEntries.size())) return;
+    std::string name = folderEntries[entry];
+    if (isFolderRow(entry)) {
+      name.pop_back();
+      enterFolder(folderChildPath(name));
+      return;
+    }
+    path = folderChildPath(name);
+  } else if (selectedEntry() < pinnedCount()) {
     const RecentBook* book = storeBook(selectedEntry());
     if (!book) return;
     path = book->path;
@@ -276,7 +292,18 @@ void LibraryListActivity::activateIndex(const int index) {
 bool LibraryListActivity::deleteEligible() const { return !groupsCollapsed && (!query.empty() || !groupable()); }
 
 void LibraryListActivity::onRowLongPress(const int index) {
-  if (isRecentSort(sortOrder)) {
+  if (folderView()) {
+    if (index < 0 || index >= static_cast<int>(folderEntries.size())) return;
+    // Folders are never deleted from here: a hold opens them like a tap.
+    if (isFolderRow(index)) {
+      activateIndex(index);
+    } else {
+      std::string title;
+      std::string author;
+      rowTextFor(index, title, author);
+      promptDeleteBookByPath(folderChildPath(folderEntries[index]), title);
+    }
+  } else if (isRecentSort(sortOrder)) {
     showRecentBookOptions(index);
   } else if (deleteEligible()) {
     promptDeleteBook(index);
@@ -349,7 +376,9 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
 #if FREEINK_CAP_TOUCH
 void LibraryListActivity::swipeDelete(const int entry) {
   activeNav().selected = entry + 1;
-  if (isRecentSort(sortOrder) && entry < pinnedCount()) {
+  if (folderView()) {
+    onRowLongPress(entry);
+  } else if (isRecentSort(sortOrder) && entry < pinnedCount()) {
     const RecentBook* book = storeBook(entry);
     if (book) promptDeleteBookByPath(book->path, book->title);
   } else {
@@ -375,6 +404,7 @@ void LibraryListActivity::resetAfterRebuild() {
   // Sort positions, group starts, and pinned rows all point into the old order.
   applyFilter();
   resolvePinned();
+  if (folderView()) loadFolder();
   auto& nav = activeNav();
   const int count = listCount();
   if (count == 0) {
@@ -483,6 +513,9 @@ void LibraryListActivity::openSearch() {
     swallowHeldReleases();
     if (result.isCancelled) return;
     query = std::get<KeyboardResult>(result.data).text;
+    // Search covers the whole card, so its results are a title list, not the
+    // contents of the current folder.
+    if (!query.empty() && folderView()) selectTab(TITLE_TAB, false);
     applyFilter();
     auto& nav = activeNav();
     if (!query.empty() && filteredCount == 0 && !degraded) {
@@ -513,13 +546,26 @@ void LibraryListActivity::selectTab(const int index, const bool toggleIfActive) 
   closeSwipeDelete();
 #endif
   if (index < 0 || index >= TAB_SLOTS) return;
-  if (toggleIfActive && index == activeTab()) descendingTabs ^= static_cast<uint8_t>(1u << index);
-  sortOrder = orderForTab(index, descendingTabs);
+  // The render task reads the tab, the order and the folder rows together.
+  RenderLock lock(*this);
+  if (index == FOLDER_TAB) {
+    query.clear();
+    sortOrder = library::SortOrder::TitleAsc;  // unused by folder rows; no sort toggle
+  } else {
+    if (toggleIfActive && index == activeTab()) descendingTabs ^= static_cast<uint8_t>(1u << index);
+    sortOrder = orderForTab(index, descendingTabs);
+  }
   // The filter and the overlap rows hold positions in the old order, so they
   // must be rebuilt.
   applyFilter();
   activeTabIndex = index;
   refreshOverlap();
+  if (index == FOLDER_TAB) {
+    loadFolder();
+  } else {
+    folderEntries.clear();
+    folderEntries.shrink_to_fit();
+  }
   // Tab changes happen only while the bar owns focus. A tab's remembered row
   // must not pull focus back into the list after the switch.
   auto& nav = activeNav();
@@ -537,11 +583,12 @@ int LibraryListActivity::activeTab() const { return activeTabIndex; }
 const char* LibraryListActivity::tabLabel(const int index) const { return tabLabelFor(index); }
 
 fui::TabIndicator LibraryListActivity::tabIndicator(const int index) const {
-  if (index != activeTab()) return fui::TabIndicator::None;
+  if (index != activeTab() || index == FOLDER_TAB) return fui::TabIndicator::None;
   return isDescending(sortOrder) ? fui::TabIndicator::Down : fui::TabIndicator::Up;
 }
 
 int LibraryListActivity::bookRowCount() const {
+  if (folderView()) return static_cast<int>(folderEntries.size());
   if (!query.empty()) return static_cast<int>(filteredCount);
   if (openedOnly()) return pinnedTotal;
   // Pinned books already in the index are skipped below the pins, not doubled;
@@ -570,7 +617,9 @@ int LibraryListActivity::rowFor(const int entry) const {
   return row;
 }
 
-bool LibraryListActivity::groupable() const { return !degraded && !isRecentSort(sortOrder) && bookRowCount() > 0; }
+bool LibraryListActivity::groupable() const {
+  return !folderView() && !degraded && !isRecentSort(sortOrder) && bookRowCount() > 0;
+}
 
 uint32_t LibraryListActivity::titleInitialFor(const int entry) {
   const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
@@ -717,6 +766,8 @@ void LibraryListActivity::handleBackAction() {
     requestUpdate();
   } else if (groupsCollapsed) {
     restoreExpandedList();
+  } else if (folderView() && folderPath != "/") {
+    leaveFolder();
   } else if (!tabsFocused() && !degraded) {
     // Keep the current list and viewport while returning focus to the tabs.
     nav.selected = 0;
@@ -738,6 +789,107 @@ void LibraryListActivity::rebuildActionTrampoline(const fui::ActionEvent&, void*
   static_cast<LibraryListActivity*>(user)->promptRebuildIndex();
 }
 
+bool LibraryListActivity::folderView() const { return activeTabIndex == FOLDER_TAB; }
+
+bool LibraryListActivity::isFolderRow(const int entry) const {
+  return folderView() && entry >= 0 && entry < static_cast<int>(folderEntries.size()) &&
+         folderEntries[entry].back() == '/';
+}
+
+std::string LibraryListActivity::folderChildPath(const std::string& name) const {
+  return folderPath == "/" ? "/" + name : folderPath + "/" + name;
+}
+
+// Lists the EPUBs directly in folderPath, plus each subfolder that holds an
+// EPUB at any depth. Built from the index paths, so it needs no directory walk
+// and applies the same exclusions as the other tabs.
+void LibraryListActivity::loadFolder() {
+  folderEntries.clear();
+  folderTruncated = false;
+  folderTitle.clear();
+  if (!index.isOpen()) return;
+
+  std::string path;
+  std::string file;
+  std::string dir;  // directory of dirId, with its trailing '/'
+  int dirId = -1;
+  path.reserve(128);
+  const int total = static_cast<int>(index.bookCount());
+  while (true) {
+    const std::string prefix = folderPath == "/" ? folderPath : folderPath + "/";
+    for (int ordinal = 0; ordinal < total; ordinal++) {
+      library::ClixRecord record{};
+      if (!index.readRecord(static_cast<uint16_t>(ordinal), record) || !index.readName(record, file) ||
+          !FsHelpers::hasEpubExtension(std::string_view(file))) {
+        continue;
+      }
+      // Resolving a folder walks the folder table, so reuse it between neighbours.
+      if (record.folderId != dirId) {
+        if (!index.readPath(record, path)) continue;
+        dir = path.substr(0, path.find_last_of('/') + 1);
+        dirId = record.folderId;
+      }
+      path = dir + file;
+      if (path.compare(0, prefix.size(), prefix) != 0) continue;
+      const size_t slash = path.find('/', prefix.size());
+      const std::string name = slash == std::string::npos ? path.substr(prefix.size())
+                                                          : path.substr(prefix.size(), slash - prefix.size() + 1);
+      if (std::find(folderEntries.begin(), folderEntries.end(), name) != folderEntries.end()) continue;
+      if (folderEntries.size() >= MAX_FOLDER_ENTRIES) {
+        folderTruncated = true;
+        continue;
+      }
+      folderEntries.push_back(name);
+    }
+    if (!folderEntries.empty() || folderPath == "/") break;
+    // Its last EPUB is gone: fall back to the nearest parent that still has one.
+    const size_t cut = folderPath.find_last_of('/');
+    folderPath = cut == 0 ? std::string("/") : folderPath.substr(0, cut);
+  }
+  // Folders first. Compare without diacritics, so "Ánh" sits with A, not after Z.
+  std::sort(folderEntries.begin(), folderEntries.end(), [](const std::string& a, const std::string& b) {
+    const bool aDir = a.back() == '/';
+    const bool bDir = b.back() == '/';
+    if (aDir != bDir) return aDir;
+    return FsHelpers::naturalLess(library::fold(a), library::fold(b));
+  });
+
+  if (folderPath != "/") {
+    folderTitle = folderPath.substr(folderPath.find_last_of('/') + 1);
+    utf8ComposeNfcInPlace(folderTitle.data());
+    folderTitle.resize(strlen(folderTitle.c_str()));
+  }
+}
+
+void LibraryListActivity::enterFolder(const std::string& path, const std::string& selectName) {
+#if FREEINK_CAP_TOUCH
+  closeSwipeDelete();
+#endif
+  app.clearTapFlash();
+  {
+    RenderLock lock(*this);
+    folderPath = path;
+    loadFolder();
+    auto& nav = activeNav();
+    nav.selected = folderEntries.empty() ? 0 : 1;
+    nav.top = 0;
+    const auto found = std::find(folderEntries.begin(), folderEntries.end(), selectName);
+    if (found != folderEntries.end()) {
+      nav.selected = static_cast<int>(found - folderEntries.begin()) + 1;
+      nav.followOnBuild = true;
+    }
+  }
+  // Rows on screen belong to the old folder until the next paint.
+  closeRouting();
+  requestUpdate();
+}
+
+void LibraryListActivity::leaveFolder() {
+  const size_t slash = folderPath.find_last_of('/');
+  const std::string name = folderPath.substr(slash + 1) + "/";
+  enterFolder(slash == 0 ? std::string("/") : folderPath.substr(0, slash), name);
+}
+
 // Title and author for one entry, read straight from the index. Only ever
 // called for rows about to be drawn, so at most a screenful of strings exists
 // at once.
@@ -745,6 +897,22 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
   title.clear();
   author.clear();
   if (fileName) fileName->clear();
+  if (folderView()) {
+    if (entry < 0 || entry >= static_cast<int>(folderEntries.size())) return false;
+    const std::string& name = folderEntries[entry];
+    title = name;
+    if (isFolderRow(entry)) {
+      title.pop_back();
+    } else {
+      const size_t dot = title.find_last_of('.');
+      if (dot != std::string::npos && dot > 0) title.resize(dot);
+    }
+    // Compose only the display copy; the card lookup needs the raw bytes.
+    utf8ComposeNfcInPlace(title.data());
+    title.resize(strlen(title.c_str()));
+    if (fileName) *fileName = name;
+    return true;
+  }
   if (entry < pinnedCount()) {
     const RecentBook* book = storeBook(entry);
     if (!book) return false;
@@ -794,7 +962,9 @@ bool LibraryListActivity::handleButtons() {
   // the freshly opened confirmation and select its default.
   if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, LONG_PRESS_MS)) {
     if (tabsFocused()) {
-      if (!degraded) toggleSortDirection();
+      if (!degraded && !folderView()) toggleSortDirection();
+    } else if (folderView()) {
+      if (count > 0) onRowLongPress(selectedEntry());
     } else if (isRecentSort(sortOrder)) {
       showRecentBookOptions(selectedEntry());
     } else if (deleteEligible()) {
@@ -867,7 +1037,7 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   auto& nav = activeNav();
   const int count = listCount();
   const bool authorGrouped = isAuthorSort(sortOrder);
-  const bool grouped = !isRecentSort(sortOrder);
+  const bool grouped = !folderView() && !isRecentSort(sortOrder);
 
   fui::ListProps props = makeListProps();
   props.count = static_cast<uint16_t>(count);
@@ -1003,7 +1173,9 @@ void LibraryListActivity::buildScreen(UiScreen& screen) {
   if (!degraded) buildTabBar(screen);
   if (bookRowCount() == 0) {
     const char* message = tr(STR_LIBRARY_NO_RESULTS);
-    if (filterFailed) {
+    if (folderView()) {
+      message = tr(STR_NO_FILES_FOUND);
+    } else if (filterFailed) {
       message = tr(STR_LIBRARY_SEARCH_UNAVAILABLE);
     } else if (openedOnly() && index.bookCount() > 0) {
       message = tr(STR_LIBRARY_NO_OPENED);
@@ -1028,7 +1200,12 @@ void LibraryListActivity::drawPositionReadout() const {
 
   char buf[32];
   const char* positionFormat = groupsCollapsed ? tr(STR_LIBRARY_GROUP_POSITION) : tr(STR_LIBRARY_POSITION);
-  snprintf(buf, sizeof(buf), positionFormat, selectedEntry() + 1, count);
+  if (folderView()) {
+    // Rows mix folders and books, so no "books" unit. "+" marks a capped list.
+    snprintf(buf, sizeof(buf), "%d/%d%s", selectedEntry() + 1, count, folderTruncated ? "+" : "");
+  } else {
+    snprintf(buf, sizeof(buf), positionFormat, selectedEntry() + 1, count);
+  }
   const auto& metrics = UITheme::getInstance().getMetrics();
   const int width = renderer.getTextWidth(SMALL_FONT_ID, buf);
   // Bottom-right of the viewable area, clear of the bezel and rounded corner.
@@ -1041,13 +1218,16 @@ void LibraryListActivity::drawPositionReadout() const {
 
 const char* LibraryListActivity::headerTitle() const {
   if (!headerSearchTitle.empty()) return headerSearchTitle.c_str();
+  if (folderView() && !folderTitle.empty()) return folderTitle.c_str();
   return degraded ? tr(STR_LIBRARY_TITLE_UNSORTED) : tr(STR_LIBRARY);
 }
 
 void LibraryListActivity::drawHoldHelp() const {
   if (mappedInput.hasTouch() || groupsCollapsed) return;
   const char* help = nullptr;
-  if (tabsFocused() && !degraded)
+  if (folderView()) {
+    if (!tabsFocused() && listCount() > 0 && !isFolderRow(selectedEntry())) help = tr(STR_HOLD_OPEN_TO_DELETE);
+  } else if (tabsFocused() && !degraded)
     help = tr(STR_LIBRARY_HOLD_SORT);
   else if (!tabsFocused() && isRecentSort(sortOrder) && listCount() > 0)
     help = tr(STR_LIBRARY_HOLD_OPTIONS);  // recent rows: hold opens the row menu
@@ -1077,7 +1257,7 @@ void LibraryListActivity::drawFooter() {
   drawPositionReadout();
   drawHoldHelp();
 
-  const bool backGoesHome = tabsFocused() && !groupsCollapsed && query.empty();
+  const bool backGoesHome = tabsFocused() && !groupsCollapsed && query.empty() && !(folderView() && folderPath != "/");
   const char* backLabel = backGoesHome ? tr(STR_HOME) : tr(STR_BACK);
   const char* confirmLabel = groupsCollapsed ? tr(STR_SELECT) : tr(STR_OPEN);
   const bool canSearch = tabsFocused() && !degraded;

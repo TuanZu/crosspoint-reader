@@ -12,7 +12,8 @@
 #include "components/OptionPopup.h"
 
 // One Library screen: every indexed book on the card shown by recency, title,
-// or author. The Recent shelf orders by file modification time (when a book
+// or author, plus a Folder tab that browses the EPUBs by directory.
+// The Recent shelf orders by file modification time (when a book
 // landed on the card) and pins the recently OPENED books from RecentBooksStore
 // on top, so active reads and fresh arrivals share one list.
 //
@@ -43,7 +44,9 @@ class LibraryListActivity final : public UiTabListActivity {
   void activateIndex(int index) override;
   void onRowLongPress(int index) override;
 #if FREEINK_CAP_TOUCH
-  bool canSwipeDelete(int index) const override { return !groupsCollapsed && index >= 0 && index < listCount(); }
+  bool canSwipeDelete(int index) const override {
+    return !groupsCollapsed && index >= 0 && index < listCount() && !isFolderRow(index);
+  }
   void swipeDelete(int index) override;
 #endif
   int tabCount() const override;
@@ -92,6 +95,14 @@ class LibraryListActivity final : public UiTabListActivity {
   bool collapseGroups(int bookEntry);
   void expandGroup(int groupEntry);
   void restoreExpandedList();
+  // Folder tab. loadFolder() expects the caller to hold the RenderLock;
+  // enterFolder() takes it. selectName is the row to land on (going up).
+  bool folderView() const;
+  bool isFolderRow(int entry) const;
+  std::string folderChildPath(const std::string& name) const;
+  void loadFolder();
+  void enterFolder(const std::string& path, const std::string& selectName = std::string());
+  void leaveFolder();
   void selectTab(int index, bool toggleIfActive);
   void toggleSortDirection();
   // Sub-screens act on button press, so a button still held when we resume must
@@ -172,6 +183,13 @@ class LibraryListActivity final : public UiTabListActivity {
   uint16_t groupCount = 0;
   bool groupsCollapsed = false;
   freeink::ui::ListNav expandedNav;
+
+  // Current directory of the Folder tab and its rows: subfolders holding EPUBs
+  // (trailing '/') first, then EPUB files. Capped to bound heap use.
+  std::string folderPath = "/";
+  std::string folderTitle;  // header text below the root
+  std::vector<std::string> folderEntries;
+  bool folderTruncated = false;
 
   // Visible-window row storage, reused across renders (buildRows). Bounded by
   // the densest page, never by the library. Headings get their own storage:
