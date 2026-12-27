@@ -12,7 +12,7 @@ on:
         description: "Phiên bản ghi trong tên file .bin"
         required: false
         type: string
-        default: "2.1.0-personal-v52"
+        default: "2.1.0-personal-v63"
   push:
     branches:
       - main
@@ -183,7 +183,7 @@ jobs:
             exit 1
           fi
           grep -q "drawZenixHugeDate" src/activities/boot_sleep/SleepActivity.cpp
-          grep -q "UI_12_FONT_ID, 142, yrLabel" src/activities/boot_sleep/SleepActivity.cpp
+          grep -q "UI_10_FONT_ID, 144, yrLabel" src/activities/boot_sleep/SleepActivity.cpp
           grep -q "inline bool isBookFinished" src/custom/x4pro_runtime.h
           python3 - << 'QA_PY'
           import sys
@@ -206,7 +206,7 @@ jobs:
       - name: Verify binary safety, checksum & size limit
         env:
           MAX_MB: ${{ inputs.max_firmware_mb || '6.20' }}
-          CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v52' }}
+          CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v63' }}
         run: |
           python3 - << 'PY'
           import os, struct, hashlib, shutil, sys
