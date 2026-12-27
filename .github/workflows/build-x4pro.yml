@@ -12,7 +12,7 @@ on:
         description: "Phiên bản ghi trong tên file .bin"
         required: false
         type: string
-        default: "2.1.0-personal-v72"
+        default: "2.1.0-personal-v76"
   push:
     branches:
       - main
@@ -62,6 +62,7 @@ jobs:
           overlay src/components/UITheme.cpp src/components/UITheme.cpp
           overlay $A/settings/SettingsActivity.cpp $A/settings/SettingsActivity.cpp
           overlay $A/home/HomeActivity.cpp $A/home/HomeActivity.cpp
+          overlay $A/library/LibraryListActivity.h $A/library/LibraryListActivity.h
           overlay $A/library/LibraryListActivity.cpp $A/library/LibraryListActivity.cpp
           overlay $A/boot_sleep/SleepActivity.cpp $A/boot_sleep/SleepActivity.cpp
           overlay $A/reader/EpubReaderActivity.cpp $A/reader/EpubReaderActivity.cpp
@@ -206,7 +207,7 @@ jobs:
       - name: Verify binary safety, checksum & size limit
         env:
           MAX_MB: ${{ inputs.max_firmware_mb || '6.20' }}
-          CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v72' }}
+          CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v76' }}
         run: |
           python3 - << 'PY'
           import os, struct, hashlib, shutil, sys
@@ -259,7 +260,7 @@ jobs:
               sys.exit(f"ERROR: Firmware {size_mb:.2f} MB exceeds safety limit {max_mb:.2f} MB!")
 
           os.makedirs("dist", exist_ok=True)
-          ver = os.environ.get("CUSTOM_VERSION", "2.1.0-personal-v7")
+          ver = os.environ.get("CUSTOM_VERSION", "2.1.0-personal-v76")
           out_name = "rom.bin"
           out_path = os.path.join("dist", out_name)
           shutil.copy2(fw_path, out_path)
