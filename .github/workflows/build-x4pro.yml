@@ -12,7 +12,7 @@ on:
         description: "Phiên bản ghi trong tên file .bin"
         required: false
         type: string
-        default: "2.1.0-personal-v51"
+        default: "2.1.0-personal-v52"
   push:
     branches:
       - main
@@ -206,7 +206,7 @@ jobs:
       - name: Verify binary safety, checksum & size limit
         env:
           MAX_MB: ${{ inputs.max_firmware_mb || '6.20' }}
-          CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v51' }}
+          CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v52' }}
         run: |
           python3 - << 'PY'
           import os, struct, hashlib, shutil, sys
