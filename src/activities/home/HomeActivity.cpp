@@ -310,11 +310,14 @@ void HomeActivity::onEnter() {
     coverGridUi = makeUniqueNoThrow<CoverGridHomeUi>(renderer);
     if (!coverGridUi) LOG_ERR("HOME", "OOM: cover grid UI; using standard home");
   }
-  loadRecentBooks(coverGridUi ? CoverGridHomeUi::MAX_BOOKS : metrics.homeRecentBooksCount);
+  const bool isZenixTheme = (SETTINGS.uiTheme == CrossPointSettings::UI_THEME::ZENIX);
+  loadRecentBooks((coverGridUi || isZenixTheme) ? CoverGridHomeUi::MAX_BOOKS : metrics.homeRecentBooksCount);
   hasContinueReading = !recentBooks.empty();
-  if (coverGridUi) {
+  if (coverGridUi || isZenixTheme) {
     fillCoverGridFromLibrary();
     resolveGridCoverPaths();
+  }
+  if (coverGridUi) {
     const HomeMenuItem slot = slotItem();
     coverGridUi->begin(recentBooks,
                        slot == HomeMenuItem::PLUGINS        ? CoverGridHomeUi::SlotTab::PLUGINS
@@ -563,6 +566,23 @@ static uint32_t gZenixToastUntilMs = 0;
 static inline int zenixLineH(const GfxRenderer& renderer, const int fontId) {
   const int lh = renderer.getLineHeight(fontId);
   return lh > 0 ? lh : 18;
+}
+
+static inline std::string sanitizeZenixIpa(const std::string& raw) {
+  std::string out;
+  out.reserve(raw.size());
+  for (size_t i = 0; i < raw.size();) {
+    const unsigned char c = static_cast<unsigned char>(raw[i]);
+    if (c == 0xCB && i + 1 < raw.size()) {
+      const unsigned char c2 = static_cast<unsigned char>(raw[i + 1]);
+      if (c2 == 0x90) { out.push_back(':'); i += 2; continue; }  // ː -> :
+      if (c2 == 0x88) { out.push_back('\''); i += 2; continue; } // ˈ -> '
+      if (c2 == 0x8C) { out.push_back(','); i += 2; continue; }  // ˌ -> ,
+    }
+    out.push_back(raw[i]);
+    ++i;
+  }
+  return out;
 }
 
 void HomeActivity::render(RenderLock&&) {
@@ -971,7 +991,7 @@ void HomeActivity::loadZenixVocab() {
       if (ch != '\r' && line.size() < 320) line.push_back(static_cast<char>(ch));
     }
     if (!gotAny && line.empty()) break;
-    if (line.empty()) continue;
+    if (line.empty() || line[0] == '#') continue;
 
     const size_t t1 = line.find('\t');
     if (t1 == std::string::npos || t1 == 0) continue;
@@ -1140,16 +1160,16 @@ void HomeActivity::renderZenixDashboard() {
   if (dayName[0] != '\0') {
     const int dnw = renderer.getTextWidth(UI_10_FONT_ID, dayName);
     const int dLh = zenixLineH(renderer, UI_10_FONT_ID);
-    renderer.drawText(UI_10_FONT_ID, w - 16 - dnw, 26, dayName, true);
+    renderer.drawText(UI_10_FONT_ID, w - 16 - dnw, 32, dayName, true);
     const int dw = renderer.getTextWidth(UI_12_FONT_ID, dateBuf, EpdFontFamily::BOLD);
-    renderer.drawText(UI_12_FONT_ID, w - 16 - dw, 26 + dLh + 2, dateBuf, true, EpdFontFamily::BOLD);
+    renderer.drawText(UI_12_FONT_ID, w - 16 - dw, 32 + dLh + 2, dateBuf, true, EpdFontFamily::BOLD);
   }
 
   // 3) Hero "ĐANG ĐỌC" card
-  const int cardX = 16, cardY = 98, cardW = w - 32, cardH = 228;
+  const int cardX = 16, cardY = 92, cardW = w - 32, cardH = 240;
   renderer.drawRoundedRect(cardX, cardY, cardW, cardH, 2, 14, true);
 
-  const int covX = cardX + 14, covY = cardY + 14, covW = 128, covH = 200;
+  const int covX = cardX + 14, covY = cardY + 14, covW = 128, covH = 212;
   if (!recentBooks.empty()) {
     const auto& cur = recentBooks[0];
     drawZenixBitmapCover(cur.coverBmpPath, covX, covY, covW, covH, cur.title);
@@ -1159,30 +1179,31 @@ void HomeActivity::renderZenixDashboard() {
     const int lh10 = zenixLineH(renderer, UI_10_FONT_ID);
     const int lh16 = zenixLineH(renderer, NOTOSANS_16_FONT_ID);
 
-    int ty = cardY + 16;
+    const int btnX = tx, btnW = tw, btnH = 40;
+    const int btnY = cardY + cardH - btnH - 12;
+    const int progTxtY = btnY - lh10 - 6;
+    const int barY = progTxtY - 14;
+
+    int ty = cardY + 14;
     renderer.drawText(UI_10_FONT_ID, tx, ty, "ĐANG ĐỌC", true);
-    drawZenixHeartToggle(renderer, cardX + cardW - 30, cardY + 14, X4ProRuntime::isFavoriteBook(cur.path));
-    ty += lh10 + 4;
+    drawZenixHeartToggle(renderer, cardX + cardW - 30, cardY + 12, X4ProRuntime::isFavoriteBook(cur.path));
+    ty += lh10 + 2;
     (void)lh16;
     drawZenixWrappedLines(renderer, NOTOSANS_14_FONT_ID, tx, ty, tw, cur.title, 2, EpdFontFamily::BOLD);
     ty += 2;
     const int lh12Author = zenixLineH(renderer, UI_12_FONT_ID);
-    if (!cur.author.empty()) {
+    if (!cur.author.empty() && ty + lh12Author <= barY - 4) {
       const std::string aShort = renderer.truncatedText(UI_12_FONT_ID, cur.author.c_str(), tw);
       renderer.drawText(UI_12_FONT_ID, tx, ty, aShort.c_str(), true);
-      ty += lh12Author + 6;
-    } else {
-      ty += 6;
     }
 
-    const int barY = std::max(cardY + 132, ty);
     const int pct = std::clamp(continueReadingProgress, 0, 100);
     if (pct >= 95) X4ProRuntime::recordBookFinished(cur.path);
     renderer.drawRoundedRect(tx, barY, tw, 10, 1, 5, true);
     if (pct > 0) {
       renderer.fillRoundedRect(tx + 1, barY + 1, std::max(6, (tw - 2) * pct / 100), 8, 4, Color::Black);
     }
-    char pBuf[20];
+    char pBuf[48];
     if (pct > 0 && pct < 100) {
       const auto& stPace = X4ProRuntime::state();
       float minPerPage = 1.5f;  // fallback ~5h for ~200-page book
@@ -1199,10 +1220,9 @@ void HomeActivity::renderZenixDashboard() {
       snprintf(pBuf, sizeof(pBuf), "%d%%", pct);
     }
     const std::string pShort = renderer.truncatedText(UI_10_FONT_ID, pBuf, tw);
-    renderer.drawText(UI_10_FONT_ID, tx, barY + 13, pShort.c_str(), true);
+    renderer.drawText(UI_10_FONT_ID, tx, progTxtY, pShort.c_str(), true);
 
-    const int btnX = tx, btnY = cardY + cardH - 56, btnW = tw, btnH = 42;
-    renderer.fillRoundedRect(btnX, btnY, btnW, btnH, 21, Color::Black);
+    renderer.fillRoundedRect(btnX, btnY, btnW, btnH, 20, Color::Black);
     drawZenixPillText(renderer, NOTOSANS_14_FONT_ID, btnX, btnY, btnW, btnH, "Đọc tiếp >", false,
                       EpdFontFamily::BOLD);
   } else {
@@ -1268,10 +1288,12 @@ void HomeActivity::renderZenixDashboard() {
   // 5) "NÊN ĐỌC" 2-column suggestion cards (Stats & Vocab live on Lock/Sleep screen + Bottom bar)
   const int sugHdrY = 532;
   renderer.drawText(UI_12_FONT_ID, 16, sugHdrY, "NÊN ĐỌC", true, EpdFontFamily::BOLD);
-  const int moreBtnW = 104, moreBtnH = 28;
-  const int moreBtnX = w - 16 - moreBtnW, moreBtnY = sugHdrY - 2;
+  const char* moreLbl = "Xem thêm >";
+  const int moreBtnW = std::max(108, renderer.getTextWidth(UI_10_FONT_ID, moreLbl, EpdFontFamily::REGULAR) + 26);
+  const int moreBtnH = 30;
+  const int moreBtnX = w - 16 - moreBtnW, moreBtnY = sugHdrY - 4;
   renderer.drawRoundedRect(moreBtnX, moreBtnY, moreBtnW, moreBtnH, 2, 12, true);
-  drawZenixPillText(renderer, UI_10_FONT_ID, moreBtnX, moreBtnY, moreBtnW, moreBtnH, "Xem thêm >", true,
+  drawZenixPillText(renderer, UI_10_FONT_ID, moreBtnX, moreBtnY, moreBtnW, moreBtnH, moreLbl, true,
                     EpdFontFamily::REGULAR);
 
   // Smart offline recommendations for recentBooks[0]:
@@ -1666,17 +1688,18 @@ void HomeActivity::renderZenixStats() {
     strncat(vals[5], suffix, sizeof(vals[5]) - strlen(vals[5]) - 1);
   }
 
-  const int cw = (w - 44) / 2, ch = 84;
-  const int cardBlockH = lh14 + 10 + lh10;
-  const int topPad = std::max(8, (ch - cardBlockH) / 2);
+  const int cw = (w - 44) / 2, ch = 82;
+  const int cardBlockH = lh14 + 4 + lh10;
+  const int topPad = std::max(4, (ch - cardBlockH) / 2);
   for (int i = 0; i < 6; ++i) {
     const int col = i % 2, row = i / 2;
     const int x = 16 + col * (cw + 12);
-    const int y = 198 + row * (ch + 10);
+    const int y = 204 + row * (ch + 8);
     renderer.drawRoundedRect(x, y, cw, ch, 2, 12, true);
     const std::string vShort = renderer.truncatedText(NOTOSANS_14_FONT_ID, vals[i], cw - 24, EpdFontFamily::BOLD);
+    const std::string tShort = renderer.truncatedText(UI_10_FONT_ID, titles[i], cw - 24);
     renderer.drawText(NOTOSANS_14_FONT_ID, x + 14, y + topPad, vShort.c_str(), true, EpdFontFamily::BOLD);
-    renderer.drawText(UI_10_FONT_ID, x + 14, y + topPad + lh14 + 10, titles[i], true);
+    renderer.drawText(UI_10_FONT_ID, x + 14, y + topPad + lh14 + 4, tShort.c_str(), true);
   }
 
   const int chartHdrY = 486;
@@ -1833,19 +1856,23 @@ void HomeActivity::renderZenixFlashcard() {
   renderer.drawText(UI_12_FONT_ID, w - 24 - iw, 66, idxBuf, true);
 
   const auto& card = zenixCards[cur];
-  const int cardH = zenixCardBack ? (h - 216) : (h - 150);
+  const int cardH = zenixCardBack ? (h - 224) : (h - 150);
   renderer.drawRoundedRect(24, 98, w - 48, cardH, 2, 14, true);
 
   const int lh18 = zenixLineH(renderer, NOTOSANS_18_FONT_ID);
   const int lh14 = zenixLineH(renderer, NOTOSANS_14_FONT_ID);
   const int lh12 = zenixLineH(renderer, UI_12_FONT_ID);
 
+  const bool validIpa = !card.ipa.empty() && (card.ipa.front() == '/' || card.ipa.front() == '[');
+  const std::string ipaDisp = validIpa ? sanitizeZenixIpa(card.ipa) : std::string();
   if (!zenixCardBack) {
-    const int totalH = card.ipa.empty() ? lh18 : (lh18 + 8 + lh12);
+    const int totalH = ipaDisp.empty() ? lh18 : (lh18 + 8 + lh12);
     const int wy = 98 + (cardH - totalH) / 2;
-    renderer.drawCenteredText(NOTOSANS_18_FONT_ID, wy, card.word.c_str(), true, EpdFontFamily::BOLD);
-    if (!card.ipa.empty()) {
-      renderer.drawCenteredText(UI_12_FONT_ID, wy + lh18 + 8, card.ipa.c_str(), true);
+    const std::string wShort = renderer.truncatedText(NOTOSANS_18_FONT_ID, card.word.c_str(), w - 80, EpdFontFamily::BOLD);
+    renderer.drawCenteredText(NOTOSANS_18_FONT_ID, wy, wShort.c_str(), true, EpdFontFamily::BOLD);
+    if (!ipaDisp.empty()) {
+      const std::string iShort = renderer.truncatedText(UI_12_FONT_ID, ipaDisp.c_str(), w - 80);
+      renderer.drawCenteredText(UI_12_FONT_ID, wy + lh18 + 8, iShort.c_str(), true);
     }
     renderer.drawCenteredText(UI_12_FONT_ID, 98 + cardH - lh12 - 20, "Chạm vào thẻ để xem nghĩa", true);
     return;
@@ -1854,8 +1881,9 @@ void HomeActivity::renderZenixFlashcard() {
   int cy = 122;
   renderer.drawText(NOTOSANS_18_FONT_ID, 44, cy, card.word.c_str(), true, EpdFontFamily::BOLD);
   cy += lh18 + 6;
-  if (!card.ipa.empty()) {
-    renderer.drawText(UI_12_FONT_ID, 44, cy, card.ipa.c_str(), true);
+  if (!ipaDisp.empty()) {
+    const std::string iShort = renderer.truncatedText(UI_12_FONT_ID, ipaDisp.c_str(), w - 88);
+    renderer.drawText(UI_12_FONT_ID, 44, cy, iShort.c_str(), true);
     cy += lh12 + 8;
   }
   renderer.drawLine(44, cy, w - 44, cy, true);
@@ -1879,12 +1907,12 @@ void HomeActivity::renderZenixFlashcard() {
     formatZenixInterval(rSubBuf[i], sizeof(rSubBuf[i]), X4ProRuntime::previewVocabIntervalDays(card.word, kQPrev[i]));
     rSub[i] = rSubBuf[i];
   }
-  const int btnY = h - 94;
-  const int btnH = 70;
+  const int btnY = h - 98;
+  const int btnH = 78;
   const int bw = (w - 48 - 24) / 4;
   const int lh10 = zenixLineH(renderer, UI_10_FONT_ID);
-  const int pairH = lh12 + 4 + lh10;
-  const int bTopPad = std::max(6, (btnH - pairH) / 2);
+  const int pairH = lh12 + 2 + lh10;
+  const int bTopPad = std::max(4, (btnH - pairH) / 2);
   for (int i = 0; i < 4; ++i) {
     const int bx = 24 + i * (bw + 8);
     if (i == 2) renderer.fillRoundedRect(bx, btnY, bw, btnH, 12, Color::Black);
@@ -1893,7 +1921,7 @@ void HomeActivity::renderZenixFlashcard() {
     const int lw = renderer.getTextWidth(UI_12_FONT_ID, rLbl[i], EpdFontFamily::BOLD);
     const int sw = renderer.getTextWidth(UI_10_FONT_ID, rSub[i]);
     renderer.drawText(UI_12_FONT_ID, bx + (bw - lw) / 2, btnY + bTopPad, rLbl[i], ink, EpdFontFamily::BOLD);
-    renderer.drawText(UI_10_FONT_ID, bx + (bw - sw) / 2, btnY + bTopPad + lh12 + 4, rSub[i], ink);
+    renderer.drawText(UI_10_FONT_ID, bx + (bw - sw) / 2, btnY + bTopPad + lh12 + 2, rSub[i], ink);
   }
 }
 
@@ -2489,20 +2517,22 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
       }
     }
     // "NÊN ĐỌC" -> "Xem thêm >" opens Library
-    if (ty >= 522 && ty <= 564 && tx >= w - 140) {
+    if (ty >= 522 && ty <= 564 && tx >= w - 180) {
       haptic_feedback::touchAction();
       onLibraryOpen();
       return true;
     }
     // Two "NÊN ĐỌC" suggestion cards
-    if (ty >= 564 && ty <= 720 && recentBooks.size() > 1) {
+    if (ty >= 564 && ty <= 720) {
       const int col = (tx < w / 2) ? 0 : 1;
       const int pick = gZenixPickIdx[col];
+      haptic_feedback::touchAction();
       if (pick >= 0 && static_cast<size_t>(pick) < recentBooks.size()) {
-        haptic_feedback::touchAction();
         onRecentBookSelected(recentBooks[static_cast<size_t>(pick)].path);
-        return true;
+      } else {
+        onLibraryOpen();
       }
+      return true;
     }
   }
   if (toastCleared) {

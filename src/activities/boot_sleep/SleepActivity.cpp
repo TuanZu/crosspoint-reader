@@ -1181,17 +1181,16 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
     cardY = 312;
   }
 
-  const int cardH = 126, cardW = (w - 52) / 2;
+  const int cardH = 128, cardW = (w - 52) / 2;
+  const int ringCy = cardY + 46;
   const int txtMaxW = cardW - 84;
   renderer.drawRoundedRect(20, cardY, cardW, cardH, 2, 12, true);
   const uint32_t readPct = st.dailyGoalMinutes > 0 ? std::min<uint32_t>(100, st.todayMinutes * 100 / st.dailyGoalMinutes) : 0;
-  drawSleepProgressRing(renderer, 58, cardY + 52, 26, readPct);
+  drawSleepProgressRing(renderer, 58, ringCy, 24, readPct);
   char rpBuf[12];
   snprintf(rpBuf, sizeof(rpBuf), "%lu%%", static_cast<unsigned long>(readPct));
   const int rpw = renderer.getTextWidth(UI_10_FONT_ID, rpBuf, EpdFontFamily::BOLD);
-  renderer.drawText(UI_10_FONT_ID, 58 - rpw / 2, cardY + 52 - lh10 / 2, rpBuf, true, EpdFontFamily::BOLD);
-  const int hnw = renderer.getTextWidth(UI_10_FONT_ID, "hôm nay");
-  renderer.drawText(UI_10_FONT_ID, 58 - hnw / 2, cardY + 90, "hôm nay", true);
+  renderer.drawText(UI_10_FONT_ID, 58 - rpw / 2, ringCy - lh10 / 2, rpBuf, true, EpdFontFamily::BOLD);
 
   int ly = cardY + 18;
   renderer.drawText(UI_10_FONT_ID, 94, ly, "ĐỌC SÁCH", true);
@@ -1201,10 +1200,10 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
            static_cast<unsigned long>(st.dailyGoalMinutes));
   const std::string rmShort = renderer.truncatedText(UI_12_FONT_ID, rmBuf, txtMaxW, EpdFontFamily::BOLD);
   renderer.drawText(UI_12_FONT_ID, 94, ly, rmShort.c_str(), true, EpdFontFamily::BOLD);
-  ly += lh12 + 6;
-  char stkBuf[32];
-  snprintf(stkBuf, sizeof(stkBuf), "Chuỗi %lu ngày", static_cast<unsigned long>(st.streakDays));
-  renderer.drawText(UI_10_FONT_ID, 94, ly, stkBuf, true);
+  char stkBuf[40];
+  snprintf(stkBuf, sizeof(stkBuf), "Hôm nay · Chuỗi %lu ngày", static_cast<unsigned long>(st.streakDays));
+  const std::string stkShort = renderer.truncatedText(UI_10_FONT_ID, stkBuf, cardW - 28);
+  renderer.drawText(UI_10_FONT_ID, 34, cardY + cardH - lh10 - 12, stkShort.c_str(), true);
 
   const int rx = 20 + cardW + 12;
   const uint32_t vCount = countVocabTsvWords();
@@ -1212,20 +1211,19 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
   X4ProRuntime::getVocabSrsSummary(vCount, vDue, vLearned);
   const uint32_t vPct = vCount > 0 ? std::min<uint32_t>(100, vLearned * 100 / vCount) : 0;
   renderer.drawRoundedRect(rx, cardY, cardW, cardH, 2, 12, true);
-  drawSleepProgressRing(renderer, rx + 38, cardY + 52, 26, vPct);
+  drawSleepProgressRing(renderer, rx + 38, ringCy, 24, vPct);
   char vnBuf[16];
   snprintf(vnBuf, sizeof(vnBuf), "%lu", static_cast<unsigned long>(vDue));
   const int vnw = renderer.getTextWidth(UI_12_FONT_ID, vnBuf, EpdFontFamily::BOLD);
-  renderer.drawText(UI_12_FONT_ID, rx + 38 - vnw / 2, cardY + 52 - lh12 / 2, vnBuf, true, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, rx + 38 - vnw / 2, ringCy - lh12 / 2, vnBuf, true, EpdFontFamily::BOLD);
 
   int ry = cardY + 18;
   renderer.drawText(UI_10_FONT_ID, rx + 74, ry, "TỪ VỰNG", true);
   ry += lh10 + 6;
   char vlBuf[32];
-  snprintf(vlBuf, sizeof(vlBuf), "%lu từ cần ôn", static_cast<unsigned long>(vDue));
+  snprintf(vlBuf, sizeof(vlBuf), "%lu cần ôn", static_cast<unsigned long>(vDue));
   const std::string vlShort = renderer.truncatedText(UI_12_FONT_ID, vlBuf, txtMaxW, EpdFontFamily::BOLD);
   renderer.drawText(UI_12_FONT_ID, rx + 74, ry, vlShort.c_str(), true, EpdFontFamily::BOLD);
-  ry += lh12 + 6;
   char vsBuf[40];
   snprintf(vsBuf, sizeof(vsBuf), "Đã học %lu / %lu từ", static_cast<unsigned long>(vLearned),
            static_cast<unsigned long>(vCount));
@@ -1245,9 +1243,11 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
   // Optional real highlight quote from /.crosspoint/highlights.txt or /My Clippings.txt
   std::string quoteTxt, quoteBook;
   if (X4ProRuntime::loadRandomHighlightQuote(quoteTxt, quoteBook)) {
+    while (!quoteTxt.empty() && (quoteTxt.front() == '"' || quoteTxt.front() == '\'' || quoteTxt.front() == ' ')) quoteTxt.erase(quoteTxt.begin());
+    while (!quoteTxt.empty() && (quoteTxt.back() == '"' || quoteTxt.back() == '\'' || quoteTxt.back() == ' ')) quoteTxt.pop_back();
     std::string fullQ = "\"" + quoteTxt + "\"";
     if (!quoteBook.empty()) fullQ += " — " + quoteBook;
-    int qy = h - 194;
+    int qy = h - 220;
     if (qy < curY + 60) qy = curY + 60;
     renderer.drawLine(24, qy - 14, w - 24, qy - 14, true);
     drawSleepWrappedLines(renderer, UI_12_FONT_ID, 24, qy, w - 48, fullQ, 4, EpdFontFamily::REGULAR);
