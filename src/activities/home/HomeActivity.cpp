@@ -165,7 +165,8 @@ void HomeActivity::resolveGridCoverPaths() {
 }
 
 void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoading, Rect& popupRect) {
-  if (gridCoverFailed(book.path)) {
+  const std::string sizeKey = book.path + "#" + std::to_string(height);
+  if (gridCoverFailed(book.path) || gridCoverFailed(sizeKey)) {
     book.coverBmpPath.clear();
     return;
   }
@@ -218,7 +219,7 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
       if (xtc->generateThumbBmp(height)) return;
     }
   }
-  gridCoverFailures.push_back(book.path);
+  gridCoverFailures.push_back(sizeKey);
   book.coverBmpPath.clear();
 }
 
@@ -844,6 +845,23 @@ static inline std::string sanitizeZenixIpa(const std::string& raw) {
   return out;
 }
 
+// A square or landscape cover would lose its sides if it filled a portrait frame. For those,
+// returns the thumbnail height at which the whole cover fits the frame width; otherwise 0.
+static int zenixWideFitHeight(const std::string& coverPath, const int w, const int h) {
+  const std::string exact = UITheme::getCoverThumbPath(coverPath, h - 2);
+  if (!Storage.exists(exact.c_str())) return 0;
+  HalFile f;
+  if (!Storage.openFileForRead("HOME", exact.c_str(), f)) return 0;
+  Bitmap bmp(f);
+  int fitH = 0;
+  // More than 15% wider than the frame counts as wide
+  if (bmp.parseHeaders() == BmpReaderError::Ok && bmp.getWidth() * 100 > (w - 2) * 115) {
+    fitH = (w - 2) * bmp.getHeight() / bmp.getWidth();
+  }
+  f.close();
+  return fitH;
+}
+
 void HomeActivity::render(RenderLock&&) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
@@ -1015,6 +1033,53 @@ void HomeActivity::render(RenderLock&&) {
     if (zenixView == ZenixView::Dashboard && !recentsLoaded && !recentsLoading) {
       recentsLoading = true;
       loadRecentCovers(196);
+    }
+    if (zenixView == ZenixView::Dashboard && !clockTick && !zenixMoreOpen) {
+      // The hero and "NÊN ĐỌC" covers need thumbnails of their own size (frame height minus the
+      // 1px border). Suggested books may never have been opened, so they have none at all yet.
+      bool generated = false;
+      bool needsRedraw = false;
+      Rect popupRect;
+      const auto makeCover = [&](RecentBook& book, const int w, const int h) {
+        loadGridCover(book, h - 2, generated, popupRect);
+        if (book.coverBmpPath.empty()) return;
+        const int fitH = zenixWideFitHeight(book.coverBmpPath, w, h);
+        if (fitH <= 0) return;
+        RecentBook wide = book;
+        loadGridCover(wide, fitH, generated, popupRect);
+      };
+      if (hasContinueReading && !recentBooks.empty()) {
+        // Work on a copy: if this size fails, the card keeps the 196px cover as a fallback
+        RecentBook hero = recentBooks[0];
+        makeCover(hero, 144, 216);
+        if (!hero.coverBmpPath.empty() && recentBooks[0].coverBmpPath != hero.coverBmpPath) {
+          recentBooks[0].coverBmpPath = hero.coverBmpPath;
+          needsRedraw = true;
+        }
+      }
+      // Shelf covers at their own size too: shrinking the 196px dithered thumb looks grainy
+      auto& shelf = zenixFavTab ? gZenixFavShelfCache : recentBooks;
+      for (size_t i = 0; i < shelf.size() && i < 4; ++i) {
+        RecentBook book = shelf[i];
+        makeCover(book, 104, 156);
+        if (!book.coverBmpPath.empty() && shelf[i].coverBmpPath != book.coverBmpPath) {
+          shelf[i].coverBmpPath = book.coverBmpPath;
+          needsRedraw = true;
+        }
+      }
+      for (auto& pick : gZenixPickCache) {
+        if (!pick.ok) continue;
+        RecentBook book;
+        book.path = pick.path;
+        book.coverBmpPath = pick.coverBmpPath;
+        makeCover(book, 100, 150);
+        if (!book.coverBmpPath.empty() && pick.coverBmpPath != book.coverBmpPath) {
+          pick.coverBmpPath = book.coverBmpPath;
+          needsRedraw = true;
+        }
+      }
+      // Redraw with the new or newly attached covers (this also clears the loading popup)
+      if (generated || needsRedraw) requestUpdate();
     }
     return;
   }
@@ -1466,10 +1531,16 @@ void HomeActivity::loadZenixVocab() {
 void HomeActivity::drawZenixBitmapCover(const std::string& coverPath, const int x, const int y, const int w,
                                         const int h, const std::string& fallbackTitle) const {
   if (!coverPath.empty()) {
+    std::string exact = UITheme::getCoverThumbPath(coverPath, h - 2);
+    const int fitH = zenixWideFitHeight(coverPath, w, h);
+    if (fitH > 0) {
+      const std::string whole = UITheme::getCoverThumbPath(coverPath, fitH);
+      if (Storage.exists(whole.c_str())) exact = whole;
+    }
     const std::string thumb = UITheme::getCoverThumbPath(coverPath, h);
     const std::string thumb196 = UITheme::getCoverThumbPath(coverPath, 196);
-    const char* candidates[3] = {thumb.c_str(), thumb196.c_str(), coverPath.c_str()};
-    for (int ci = 0; ci < 3; ++ci) {
+    const char* candidates[4] = {exact.c_str(), thumb.c_str(), thumb196.c_str(), coverPath.c_str()};
+    for (int ci = 0; ci < 4; ++ci) {
       if (!Storage.exists(candidates[ci])) continue;
       HalFile f;
       if (!Storage.openFileForRead("HOME", candidates[ci], f)) continue;
@@ -1478,7 +1549,31 @@ void HomeActivity::drawZenixBitmapCover(const std::string& coverPath, const int 
       if (ok) {
         renderer.fillRect(x + 1, y + 1, w - 2, h - 2, false);
         drawZenixCoverFrame(renderer, x, y, w, h, (h >= 160) ? 2 : 1);
-        renderer.drawBitmap(bmp, x + 1, y + 1, w - 2, h - 2);
+        if (ci == 0) {
+          // Exact-size thumbnail: trim the overflow and draw 1:1 (no rescaling of the dither).
+          // A cover narrower than the frame is centred.
+          const int innerW = w - 2, innerH = h - 2;
+          const int bw = bmp.getWidth(), bh = bmp.getHeight();
+          const float cropX = bw > innerW ? (bw - innerW + 0.5f) / bw : 0.0f;
+          const float cropY = bh > innerH ? (bh - innerH + 0.5f) / bh : 0.0f;
+          renderer.drawBitmap(bmp, x + 1 + std::max(0, (innerW - bw) / 2), y + 1 + std::max(0, (innerH - bh) / 2), 0, 0,
+                              cropX, cropY);
+          renderer.drawRect(x, y, w, h, true);  // an odd trim can spill 1px onto the border
+        } else {
+          const int innerW = w - 2, innerH = h - 2;
+          const int bw = bmp.getWidth(), bh = bmp.getHeight();
+          int drawW = innerW, drawH = innerH;
+          if (bw > 0 && bh > 0) {
+            if (static_cast<long>(bw) * innerH > static_cast<long>(bh) * innerW) {
+              drawH = static_cast<int>(static_cast<long>(bh) * innerW / bw);
+            } else {
+              drawW = static_cast<int>(static_cast<long>(bw) * innerH / bh);
+            }
+          }
+          const int ox = x + 1 + std::max(0, (innerW - drawW) / 2);
+          const int oy = y + 1 + std::max(0, (innerH - drawH) / 2);
+          renderer.drawBitmap(bmp, ox, oy, drawW, drawH);
+        }
         f.close();
         return;
       }
@@ -1490,30 +1585,38 @@ void HomeActivity::drawZenixBitmapCover(const std::string& coverPath, const int 
 
 // Bottom bar icons: Lucide (ISC license), 30x30 1-bit; bit 29 is the leftmost pixel
 static const uint32_t kZenixTabIcons[4][30] = {
-    // library-big
-    {0x00000000, 0x00000000, 0x03FE0000, 0x07FFFC00, 0x0FFFFC00, 0x0E73FC00,
-     0x0E738E00, 0x0E73CE00, 0x0E73CF00, 0x0E73E700, 0x0E73E700, 0x0E73E380,
-     0x0E73F380, 0x0E73F380, 0x0E73F1C0, 0x0E73B9C0, 0x0E73B9C0, 0x0E73B8E0,
-     0x0E739CE0, 0x0E739CF0, 0x0E739E70, 0x0E738E70, 0x0E738E38, 0x0E738738,
-     0x0E738778, 0x0FFF87F8, 0x07FF83E0, 0x03FE0000, 0x00000000, 0x00000000},
-    // chart-column
-    {0x00000000, 0x00000000, 0x04000000, 0x0E000000, 0x0E000000, 0x0E007000,
-     0x0E007000, 0x0E007000, 0x0E007000, 0x0E007000, 0x0E0071C0, 0x0E0071C0,
-     0x0E0071C0, 0x0E0071C0, 0x0E0071C0, 0x0E0071C0, 0x0E1871C0, 0x0E1871C0,
-     0x0E1871C0, 0x0E1871C0, 0x0E1871C0, 0x0E1871C0, 0x0E000000, 0x0E000000,
-     0x0F000000, 0x07FFFFF8, 0x07FFFFF8, 0x01FFFFF8, 0x00000000, 0x00000000},
-    // book-a
-    {0x00000000, 0x00FFFFE0, 0x01FFFFF0, 0x03FFFFF0, 0x03800030, 0x03000030,
-     0x0300C030, 0x0301E030, 0x0301E030, 0x0303F030, 0x0303F030, 0x03073830,
-     0x030FFC30, 0x030FFC30, 0x031FFE30, 0x031C0E30, 0x031C0E30, 0x03180630,
-     0x03000030, 0x03000070, 0x03FFFFF0, 0x03FFFFF0, 0x03FFFFF0, 0x03800030,
-     0x03000030, 0x03800030, 0x03FFFFF0, 0x01FFFFF0, 0x00FFFFE0, 0x00000000},
-    // layout-grid
-    {0x00000000, 0x00000000, 0x03FC0FF0, 0x07FE1FF8, 0x0FFF3FFC, 0x0E07381C,
-     0x0E07381C, 0x0E07381C, 0x0E07381C, 0x0E07381C, 0x0E07381C, 0x0FFF3FFC,
-     0x07FF3FF8, 0x03FE1FF0, 0x00000000, 0x00000000, 0x03FE1FF0, 0x07FF3FF8,
-     0x0FFF3FFC, 0x0E07381C, 0x0E07381C, 0x0E07381C, 0x0E07381C, 0x0E07381C,
-     0x0E07381C, 0x0FFF3FFC, 0x07FE1FF8, 0x03FC0FF0, 0x00000000, 0x00000000},
+    // Thư viện
+    {
+     0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x0FC00000, 0x0FE7C040,
+     0x1CEFE1F8, 0x1C7FE1FC, 0x1C7C738C, 0x1C7C738C, 0x1C7C738C, 0x1C7C731C,
+     0x1C7C731C, 0x1C7C7718, 0x1C7C7718, 0x1C7C7638, 0x1C7C7638, 0x1C7C7E38,
+     0x1C7C7E30, 0x1C7C7E70, 0x1C7C7C70, 0x1C7C7C70, 0x1C7C7C60, 0x1C7C7C60,
+     0x1FEFFFE0, 0x0FEFEFC0, 0x07838180, 0x00000000, 0x00000000, 0x00000000,
+    },
+    // Thống kê
+    {
+     0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x03000000, 0x07000000,
+     0x07000000, 0x07003000, 0x07007800, 0x07007800, 0x07007800, 0x070079C0,
+     0x070079C0, 0x07007BE0, 0x070E7BE0, 0x071E7BE0, 0x071E7BE0, 0x071E7BE0,
+     0x071E7BE0, 0x071E7BE0, 0x071E79C0, 0x07042080, 0x03000000, 0x03FFFFE0,
+     0x01FFFFF0, 0x00FFFFF0, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    },
+    // Từ vựng
+    {
+     0x00000000, 0x00000000, 0x003FFF00, 0x00FFFFC0, 0x01FFFFE0, 0x03800070,
+     0x03000030, 0x0700C038, 0x0701E038, 0x0701E038, 0x0701E038, 0x0703F038,
+     0x0703F038, 0x0707F838, 0x0707F838, 0x070E1C38, 0x070E1C38, 0x070C0C38,
+     0x07000038, 0x07000038, 0x07FFFFF8, 0x07FFFFF8, 0x07000038, 0x03000030,
+     0x03800070, 0x01FFFFE0, 0x00FFFFC0, 0x003FFF00, 0x00000000, 0x00000000,
+    },
+    // Thêm
+    {
+     0x00000000, 0x00000000, 0x00000000, 0x03FC0FF0, 0x07FE1FF8, 0x070E1C38,
+     0x06073818, 0x06073818, 0x06073818, 0x06073818, 0x07061838, 0x07FE1FF8,
+     0x03FC0FF0, 0x00F003C0, 0x00000000, 0x00000000, 0x00F003C0, 0x03FC0FF0,
+     0x07FE1FF8, 0x07061838, 0x06073818, 0x06073818, 0x06073818, 0x06073818,
+     0x070E1C38, 0x07FE1FF8, 0x03FC0FF0, 0x00000000, 0x00000000, 0x00000000,
+    },
 };
 
 void HomeActivity::renderZenixBottomBar() const {
@@ -1538,7 +1641,7 @@ void HomeActivity::renderZenixBottomBar() const {
     }
 
     const int iconX = cx - 15;
-    const int iconY = barY + 6;
+    const int iconY = barY + 4;
     for (int row = 0; row < 30; ++row) {
       const uint32_t bits = kZenixTabIcons[i][row];
       for (int col = 0; col < 30; ++col) {
@@ -1547,7 +1650,7 @@ void HomeActivity::renderZenixBottomBar() const {
     }
 
     const int lw = renderer.getTextWidth(SMALL_FONT_ID, labels[i]);
-    renderer.drawText(SMALL_FONT_ID, cx - lw / 2, barY + barH - lblH - 4, labels[i], true);
+    renderer.drawText(SMALL_FONT_ID, cx - lw / 2, barY + barH - lblH - 2, labels[i], true);
   }
 }
 
@@ -1807,9 +1910,12 @@ void HomeActivity::renderZenixDashboard() {
     const int dnw = renderer.getTextWidth(UI_10_FONT_ID, dayName);
     const int dLh = zenixLineH(renderer, UI_10_FONT_ID);
     const int dateLh = zenixLineH(renderer, UI_12_FONT_ID);
-    // Align day/date block flush inside the clock band (top y=36, bottom y=78)
-    const int dayY = 36;
-    const int dateY = std::max(dayY + dLh - 4, 78 - dateLh + 3);
+    // Align day/date visually inside the clock ink band (top y=36, baseline y=77).
+    // Ubuntu 10 ascender=21, Ubuntu 12 ascender=25; digits have no descenders.
+    const int dayY = 32;
+    const int dateY = 52;
+    (void)dLh;
+    (void)dateLh;
     renderer.drawText(UI_10_FONT_ID, w - 16 - dnw, dayY, dayName, true);
     const int dw = renderer.getTextWidth(UI_12_FONT_ID, dateBuf, EpdFontFamily::BOLD);
     renderer.drawText(UI_12_FONT_ID, w - 16 - dw, dateY, dateBuf, true, EpdFontFamily::BOLD);
@@ -1934,19 +2040,23 @@ void HomeActivity::renderZenixDashboard() {
   const int sugHdrY = 548;
   const char* sugHdrLbl = "NÊN ĐỌC";
   renderer.drawText(UI_10_FONT_ID, 16, sugHdrY, sugHdrLbl, true, EpdFontFamily::BOLD);
-  // Crisp refresh icon right next to "NÊN ĐỌC" — tap header/icon to shuffle 2 new books
+  // Plump rounded 18x18 refresh icon right next to "NÊN ĐỌC" — tap header/icon to shuffle 2 new books
   {
+    static const uint32_t kZenixRefreshIcon18[18] = {
+    0x00000, 0x00000, 0x00320, 0x01FE0, 0x03FF0, 0x070F0,
+    0x06078, 0x0E000, 0x0C000, 0x0C008, 0x0E018, 0x0E018,
+    0x07038, 0x03CF0, 0x01FE0, 0x00F80, 0x00000, 0x00000,
+};
     const int hdrTw = renderer.getTextWidth(UI_10_FONT_ID, sugHdrLbl, EpdFontFamily::BOLD);
-    const int rx = 16 + hdrTw + 14;
-    const int ry = sugHdrY + 10;
-    for (int deg = 45; deg <= 325; deg += 12) {
-      const float rad = deg * 0.01745329f;
-      const int px = rx + static_cast<int>(std::round(std::cos(rad) * 7.0f));
-      const int py = ry + static_cast<int>(std::round(std::sin(rad) * 7.0f));
-      renderer.fillRect(px, py, 2, 2, true);
+    const int hdrLh = zenixLineH(renderer, UI_10_FONT_ID);
+    const int iconX = 16 + hdrTw + 8;
+    const int iconY = sugHdrY + std::max(0, (hdrLh - 18) / 2);
+    for (int row = 0; row < 18; ++row) {
+      const uint32_t bits = kZenixRefreshIcon18[row];
+      for (int col = 0; col < 18; ++col) {
+        if (bits & (1UL << (17 - col))) renderer.fillRect(iconX + col, iconY + row, 1, 1, true);
+      }
     }
-    renderer.drawLine(rx + 2, ry - 7, rx + 7, ry - 7, true);
-    renderer.drawLine(rx + 7, ry - 7, rx + 7, ry - 2, true);
   }
   const char* moreLbl = "Xem thêm >";
   const int moreTw = renderer.getTextWidth(SMALL_FONT_ID, moreLbl);
@@ -2260,27 +2370,32 @@ void HomeActivity::renderZenixDashboard() {
       const int mcW = 100, mcH = 150;
       drawZenixBitmapCover(b.coverBmpPath, cx, sugY + sugH - mcH - 6, mcW, mcH, b.title);
 
+      const int coverY = sugY + sugH - mcH - 6;
+      const int coverBottom = coverY + mcH;
       const int tx = cx + mcW + 8;
       const int tw = cx + sugW - tx - 2;
       const int lhSm = zenixLineH(renderer, SMALL_FONT_ID);
-      const int titleStartY = sugY + 10;
+      const int gH = lhSm + 4;
+      const bool hasGenre = !b.genre.empty();
+      const int pillY = coverBottom - gH;
+      const int textBottom = hasGenre ? (pillY - 6) : (coverBottom - 2);
+      const int titleStartY = sugY + 8;
       int ty = titleStartY;
-      // The small face has no bold cut: draw twice, 1 px apart, to keep the title above the author
-      int ty2 = titleStartY;
-      drawZenixWrappedLines(renderer, SMALL_FONT_ID, tx, ty, tw - 1, b.title, 3, EpdFontFamily::REGULAR);
-      drawZenixWrappedLines(renderer, SMALL_FONT_ID, tx + 1, ty2, tw - 1, b.title, 3, EpdFontFamily::REGULAR);
+      // Priority 1: full book title (up to 3 lines when author present, 4 lines otherwise)
+      const int maxTitleLines = b.author.empty() ? 4 : 3;
+      drawZenixWrappedLines(renderer, UI_10_FONT_ID, tx, ty, tw, b.title, maxTitleLines, EpdFontFamily::BOLD);
       ty += 4;
-      if (!b.author.empty() && ty + lhSm <= sugY + sugH - 10) {
+      // Priority 2: author right below title if room remains above the bottom-pinned genre pill
+      if (!b.author.empty() && ty + lhSm <= textBottom) {
         const std::string aShort = renderer.truncatedText(SMALL_FONT_ID, b.author.c_str(), tw);
         renderer.drawText(SMALL_FONT_ID, tx, ty, aShort.c_str(), true);
-        ty += lhSm + 6;
       }
-      if (!b.genre.empty() && ty + lhSm + 6 <= sugY + sugH - 8) {
+      // Fixed bottom genre pill flush with cover bottom for clean cross-column alignment
+      if (hasGenre) {
         const std::string gShort = renderer.truncatedText(SMALL_FONT_ID, b.genre.c_str(), tw - 14);
         const int gW = std::min(tw, renderer.getTextWidth(SMALL_FONT_ID, gShort.c_str()) + 14);
-        const int gH = lhSm + 4;
-        renderer.drawRoundedRect(tx, ty, gW, gH, 1, 7, true);
-        drawZenixPillText(renderer, SMALL_FONT_ID, tx, ty, gW, gH, gShort.c_str(), true, EpdFontFamily::REGULAR);
+        renderer.drawRoundedRect(tx, pillY, gW, gH, 1, 7, true);
+        drawZenixPillText(renderer, SMALL_FONT_ID, tx, pillY, gW, gH, gShort.c_str(), true, EpdFontFamily::REGULAR);
       }
     } else {
       const char* emptyLbl = "Thêm sách để gợi ý";

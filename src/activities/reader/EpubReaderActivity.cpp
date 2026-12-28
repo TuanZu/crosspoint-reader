@@ -2347,6 +2347,11 @@ void EpubReaderActivity::renderBook() {
       lastSavedSpineIndex = currentSpineIndex;
       lastSavedPage = section->currentPage;
       lastSavedPageCount = estimatedTotalPages;
+      const int curPct = getProgressPercent();
+      if (curPct >= 99 && epub && !X4ProRuntime::isBookFinished(epub->getPath()) &&
+          !X4ProRuntime::isAutoFinishBlocked(epub->getPath())) {
+        X4ProRuntime::recordBookFinished(epub->getPath());
+      }
     }
   }
 
