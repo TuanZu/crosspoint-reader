@@ -5,6 +5,7 @@
 #include <HalStorage.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -44,6 +45,9 @@ inline constexpr size_t BATTERY_LOG_MAX_BYTES = 16384;
 inline constexpr char STATS_BAK_PATH[] = "/.crosspoint/reading_stats.json.bak";
 inline constexpr char VOCAB_TSV_PATH[] = "/Vocab/reading.tsv";
 inline constexpr char VOCAB_COMMON_TSV_PATH[] = "/Vocab/5000_common.tsv";
+inline constexpr char VOCAB_PREFS_PATH[] = "/.crosspoint/vocab_prefs.cfg";
+inline constexpr char VOCAB_HARD_TSV_PATH[] = "/Vocab/hard_words.tsv";
+inline constexpr char VOCAB_LAPSE_PATH[] = "/.crosspoint/vocab_lapses.tsv";
 inline constexpr char FINISHED_BOOKS_PATH[] = "/.crosspoint/finished_books.txt";
 inline constexpr uint32_t IDLE_CUTOFF_MS = 180000UL;  // 3 minutes idle guard
 
@@ -680,6 +684,204 @@ inline std::string shortDictLabel() {
 }
 
 // ---------------------------------------------------------------------------
+// ---- Vocabulary row parsing (/Vocab/*.tsv) ----
+struct VocabRow {
+  std::string word, meaning, ipa, example, hanviet;
+};
+
+inline std::string vocabTrim(const std::string& s) {
+  const size_t a = s.find_first_not_of(" \t\r\n");
+  if (a == std::string::npos) return "";
+  return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
+}
+
+// Only real markup: dictionary labels such as <nhạc> or <thgt> are part of the meaning.
+inline bool vocabIsHtmlTag(const std::string& s, size_t i) {
+  if (++i < s.size() && s[i] == '/') ++i;
+  std::string name;
+  while (i < s.size() && name.size() < 8 && std::isalpha(static_cast<unsigned char>(s[i])))
+    name.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(s[i++]))));
+  if (i >= s.size() || (s[i] != '>' && s[i] != ' ' && s[i] != '/')) return false;
+  for (const char* t : {"a", "b", "i", "u", "p", "br", "hr", "ul", "ol", "li", "em", "tr", "td", "div", "sup", "sub",
+                        "span", "font", "small", "table", "strong"}) {
+    if (name == t) return true;
+  }
+  return false;
+}
+
+inline bool vocabSameAscii(const std::string& a, const std::string& b) {
+  if (a.size() != b.size()) return false;
+  for (size_t i = 0; i < a.size(); ++i) {
+    const char x = (a[i] >= 'A' && a[i] <= 'Z') ? a[i] + 32 : a[i];
+    const char y = (b[i] >= 'A' && b[i] <= 'Z') ? b[i] + 32 : b[i];
+    if (x != y) return false;
+  }
+  return true;
+}
+
+// Dictionary text ("@hello /he'lou/ *  thán từ - chào ...") starts with the headword and IPA,
+// which hides the meaning on a card. Keep only the first few senses.
+inline std::string cleanVocabMeaning(const std::string& word, const std::string& raw, std::string* ipaOut) {
+  std::string s;
+  for (size_t i = 0; i < raw.size(); ++i) {
+    char c = raw[i];
+    if (c == '<' && vocabIsHtmlTag(raw, i)) {
+      const size_t e = raw.find('>', i);
+      i = (e == std::string::npos) ? raw.size() : e;
+      c = ' ';
+    }
+    if (static_cast<unsigned char>(c) <= ' ') {
+      if (!s.empty() && s.back() != ' ') s.push_back(' ');
+    } else {
+      s.push_back(c);
+    }
+  }
+  s = vocabTrim(s);
+  if (!s.empty() && s[0] == '@') s = vocabTrim(s.substr(1));
+  if (s.size() >= word.size() && vocabSameAscii(s.substr(0, word.size()), word)) {
+    const std::string rest = vocabTrim(s.substr(word.size()));
+    if (rest.empty() || rest[0] == '/' || rest[0] == '*') s = rest;
+  }
+  if (!s.empty() && s[0] == '/') {
+    const size_t e = s.find('/', 1);
+    if (e != std::string::npos && e < 80) {
+      if (ipaOut && ipaOut->empty()) *ipaOut = s.substr(0, e + 1);
+      s = vocabTrim(s.substr(e + 1));
+    } else if (e == std::string::npos) {
+      s.clear();  // cut off inside the pronunciation
+    }
+  }
+  const bool dict = s.rfind("* ", 0) == 0 || (s.find(" * ") != std::string::npos && s.find(" - ") != std::string::npos);
+  if (dict) {
+    const std::string t = " " + s;
+    const auto isMark = [&](size_t i) {
+      if (t[i] != ' ' || i + 1 >= t.size()) return false;
+      const char m = t[i + 1];
+      if (m == '=' || m == '!') return true;
+      return (m == '*' || m == '-') && i + 2 < t.size() && t[i + 2] == ' ';
+    };
+    std::string out, pos;
+    int senses = 0;
+    for (size_t i = 0; i < t.size() && senses < 3;) {
+      if (!isMark(i)) {
+        ++i;
+        continue;
+      }
+      const char m = t[i + 1];
+      size_t j = i + 2;
+      while (j < t.size() && !isMark(j)) ++j;
+      const std::string part = vocabTrim(t.substr(i + 2, j - i - 2));
+      i = j;
+      if (m == '!' && senses > 0) break;  // idioms section
+      if (m == '*') pos = part;
+      if (m != '-' || part.empty()) continue;
+      if (!out.empty()) out += "; ";
+      if (!pos.empty()) {
+        out += "(" + pos + ") ";
+        pos.clear();
+      }
+      out += part;
+      ++senses;
+    }
+    s = out;
+  }
+  if (s.size() > 300) {
+    size_t n = 300;
+    while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;
+    s.resize(n);
+    s += "...";
+  }
+  return s;
+}
+
+// Returns false for headers and for rows that carry no meaning at all.
+inline bool parseVocabRow(const std::string& line, VocabRow& row) {
+  row = VocabRow();
+  if (line.empty() || line[0] == '#') return false;
+  std::string f[5];
+  int n = 0;
+  size_t start = 0;
+  while (n < 5) {
+    const size_t tab = (n < 4) ? line.find('\t', start) : std::string::npos;
+    f[n++] = vocabTrim(line.substr(start, tab == std::string::npos ? std::string::npos : tab - start));
+    if (tab == std::string::npos) break;
+    start = tab + 1;
+  }
+  // The header row; "word" is also a real entry, whose second column is its IPA.
+  const bool header = (f[0] == "word" || f[0] == "Word") && (f[1].empty() || f[1][0] != '/');
+  if (n < 2 || f[0].empty() || header) return false;
+  row.word = f[0];
+  const bool stamp = f[4].find_first_not_of("0123456789") == std::string::npos;
+  const bool lookupRow = n == 5 && stamp &&
+                         (!f[4].empty() || vocabSameAscii(f[0], f[1]) || f[2].find("* ") != std::string::npos);
+  std::string meaning = f[1];
+  if (lookupRow) {  // word, headword, definition, book, timestamp
+    meaning = f[2];
+    row.example = f[3];
+  } else {
+    const auto isIpa = [](const std::string& s) {
+      return s.size() > 1 && ((s.front() == '/' && s.back() == '/') || (s.front() == '[' && s.back() == ']'));
+    };
+    if (n >= 3 && !f[2].empty() && (f[1].empty() || isIpa(f[1]))) {  // word, ipa, meaning, ...
+      row.ipa = f[1];
+      meaning = f[2];
+      row.example = f[3];
+      row.hanviet = f[4];
+    } else if (n == 3) {
+      if (!f[2].empty() && f[2][0] == '/') row.ipa = f[2];
+      else row.example = f[2];
+    } else {
+      row.ipa = f[2];
+      row.example = f[3];
+      row.hanviet = f[4];
+    }
+  }
+  row.meaning = cleanVocabMeaning(f[0], meaning, &row.ipa);
+  if (row.meaning.empty() && !row.example.empty()) {  // decks that only give a translated example
+    row.meaning = row.example;
+    row.example.clear();
+  }
+  return !row.meaning.empty();
+}
+
+// Compact meaning for Quiz options: strip <...> dictionary tags and keep the first sense (before '|' or ';').
+inline std::string compactVocabQuizMeaning(const std::string& raw) {
+  std::string stripped;
+  stripped.reserve(raw.size());
+  for (size_t i = 0; i < raw.size(); ++i) {
+    if (raw[i] == '<') {
+      const size_t close = raw.find('>', i + 1);
+      if (close != std::string::npos && (close - i) <= 24) {
+        i = close;
+        if (!stripped.empty() && stripped.back() != ' ') stripped.push_back(' ');
+        continue;
+      }
+    }
+    stripped.push_back(raw[i]);
+  }
+  const size_t cutPipe = stripped.find('|');
+  const size_t cutSemi = stripped.find(';');
+  size_t cut = std::string::npos;
+  if (cutPipe != std::string::npos) cut = cutPipe;
+  if (cutSemi != std::string::npos && (cut == std::string::npos || cutSemi < cut)) cut = cutSemi;
+  if (cut != std::string::npos) stripped.resize(cut);
+  std::string out;
+  out.reserve(stripped.size());
+  for (char c : stripped) {
+    if (static_cast<unsigned char>(c) <= ' ') {
+      if (!out.empty() && out.back() != ' ') out.push_back(' ');
+    } else {
+      out.push_back(c);
+    }
+  }
+  out = vocabTrim(out);
+  while (!out.empty() && (out.back() == ',' || out.back() == ';' || out.back() == ':' || out.back() == '-')) {
+    out.pop_back();
+  }
+  out = vocabTrim(out);
+  return out.empty() ? vocabTrim(raw) : out;
+}
+
 // SM-2 Flashcard SRS helper (compatible with /Vocab/reading.tsv)
 // ---------------------------------------------------------------------------
 struct SrsState {
@@ -1030,6 +1232,306 @@ inline bool toggleFavoriteBook(const std::string& path) {
 }
 
 // ---------------------------------------------------------------------------
+// Persistent Vocab Preferences (/.crosspoint/vocab_prefs.cfg)
+// Stores daily new-word limit (20/30/50), active deck index, quiz direction (0=En->Vi, 1=Vi->En, 2=Mixed),
+// and today's newly learned word counter.
+// ---------------------------------------------------------------------------
+struct VocabPrefs {
+  uint8_t dailyNewLimit = 20;   // 20, 30, or 50
+  uint8_t deckIdx = 0;
+  uint8_t quizDir = 0;          // 0=Anh - Viet, 1=Viet - Anh, 2=2 chieu
+  uint32_t newTodayDay = 0;
+  uint16_t newTodayCount = 0;
+  uint8_t shuffle = 0;          // 0=in order, 1=shuffle deck
+  uint8_t hideIpa = 0;          // 0=show IPA, 1=hide IPA on front & quiz
+};
+
+inline VocabPrefs& vocabPrefsState() {
+  static VocabPrefs p;
+  return p;
+}
+
+inline bool& vocabPrefsLoadedFlag() {
+  static bool loaded = false;
+  return loaded;
+}
+
+inline uint8_t normalizeVocabNewLimit(uint8_t v) {
+  if (v <= 20) return 20;
+  if (v <= 30) return 30;
+  return 50;
+}
+
+inline void loadVocabPrefs() {
+  auto& p = vocabPrefsState();
+  if (vocabPrefsLoadedFlag()) {
+    const uint32_t today = currentEpochDay();
+    if (today > 0 && p.newTodayDay != today) {
+      p.newTodayDay = today;
+      p.newTodayCount = 0;
+    }
+    return;
+  }
+  vocabPrefsLoadedFlag() = true;
+  HalFile f;
+  if (Storage.openFileForRead("X4P", VOCAB_PREFS_PATH, f)) {
+    char buf[64];
+    const int n = f.read(reinterpret_cast<uint8_t*>(buf), sizeof(buf) - 1);
+    f.close();
+    if (n > 0) {
+      buf[n] = '\0';
+      unsigned lim = 20, deck = 0, dir = 0, cnt = 0, shuf = 0, hide = 0;
+      unsigned long day = 0;
+      if (sscanf(buf, "%u %u %u %lu %u %u %u", &lim, &deck, &dir, &day, &cnt, &shuf, &hide) >= 3) {
+        p.dailyNewLimit = normalizeVocabNewLimit(static_cast<uint8_t>(lim));
+        p.deckIdx = static_cast<uint8_t>(deck);
+        p.quizDir = static_cast<uint8_t>(dir <= 2 ? dir : 0);
+        p.newTodayDay = static_cast<uint32_t>(day);
+        p.newTodayCount = static_cast<uint16_t>(cnt);
+        p.shuffle = shuf ? 1 : 0;
+        p.hideIpa = hide ? 1 : 0;
+      }
+    }
+  }
+  const uint32_t today = currentEpochDay();
+  if (today > 0 && p.newTodayDay != today) {
+    p.newTodayDay = today;
+    p.newTodayCount = 0;
+  }
+}
+
+inline void saveVocabPrefs() {
+  auto& p = vocabPrefsState();
+  char buf[64];
+  const int n = snprintf(buf, sizeof(buf), "%u %u %u %lu %u %u %u\n",
+                         static_cast<unsigned>(p.dailyNewLimit),
+                         static_cast<unsigned>(p.deckIdx),
+                         static_cast<unsigned>(p.quizDir),
+                         static_cast<unsigned long>(p.newTodayDay),
+                         static_cast<unsigned>(p.newTodayCount),
+                         static_cast<unsigned>(p.shuffle ? 1 : 0),
+                         static_cast<unsigned>(p.hideIpa ? 1 : 0));
+  if (n <= 0) return;
+  HalFile f;
+  if (Storage.openFileForWrite("X4P", VOCAB_PREFS_PATH, f)) {
+    f.write(reinterpret_cast<const uint8_t*>(buf), static_cast<size_t>(n));
+    f.close();
+  }
+}
+
+inline void setVocabDailyNewLimit(uint8_t lim) {
+  loadVocabPrefs();
+  vocabPrefsState().dailyNewLimit = normalizeVocabNewLimit(lim);
+  saveVocabPrefs();
+}
+
+inline void cycleVocabDailyNewLimit() {
+  loadVocabPrefs();
+  const uint8_t cur = vocabPrefsState().dailyNewLimit;
+  vocabPrefsState().dailyNewLimit = (cur == 20) ? 30 : (cur == 30 ? 50 : 20);
+  saveVocabPrefs();
+}
+
+inline uint8_t vocabDailyNewLimit() {
+  loadVocabPrefs();
+  return vocabPrefsState().dailyNewLimit;
+}
+
+inline uint16_t vocabNewTodayCount() {
+  loadVocabPrefs();
+  return vocabPrefsState().newTodayCount;
+}
+
+inline uint32_t vocabDailyNewRemaining() {
+  loadVocabPrefs();
+  const auto& p = vocabPrefsState();
+  return (p.newTodayCount >= p.dailyNewLimit) ? 0u : static_cast<uint32_t>(p.dailyNewLimit - p.newTodayCount);
+}
+
+inline uint8_t vocabDeckIdxPref() {
+  loadVocabPrefs();
+  return vocabPrefsState().deckIdx;
+}
+
+inline void setVocabDeckIdx(uint8_t idx) {
+  loadVocabPrefs();
+  vocabPrefsState().deckIdx = idx;
+  saveVocabPrefs();
+}
+
+inline uint8_t vocabQuizDir() {
+  loadVocabPrefs();
+  return vocabPrefsState().quizDir;
+}
+
+inline const char* vocabQuizDirLabel(uint8_t dir) {
+  if (dir == 1) return "Việt - Anh";
+  if (dir == 2) return "2 chiều";
+  return "Anh - Việt";
+}
+
+inline void cycleVocabQuizDir() {
+  loadVocabPrefs();
+  vocabPrefsState().quizDir = static_cast<uint8_t>((vocabPrefsState().quizDir + 1) % 3);
+  saveVocabPrefs();
+}
+
+inline bool vocabShuffle() {
+  loadVocabPrefs();
+  return vocabPrefsState().shuffle != 0;
+}
+
+inline void toggleVocabShuffle() {
+  loadVocabPrefs();
+  vocabPrefsState().shuffle = vocabPrefsState().shuffle ? 0 : 1;
+  saveVocabPrefs();
+}
+
+inline bool vocabHideIpa() {
+  loadVocabPrefs();
+  return vocabPrefsState().hideIpa != 0;
+}
+
+inline void toggleVocabHideIpa() {
+  loadVocabPrefs();
+  vocabPrefsState().hideIpa = vocabPrefsState().hideIpa ? 0 : 1;
+  saveVocabPrefs();
+}
+
+// ---------------------------------------------------------------------------
+// Persistent lapse counter (/.crosspoint/vocab_lapses.tsv) & auto Hard Words notebook (/Vocab/hard_words.tsv)
+// ---------------------------------------------------------------------------
+inline std::unordered_map<std::string, uint16_t>& vocabLapseMap() {
+  static std::unordered_map<std::string, uint16_t> m;
+  return m;
+}
+
+inline bool& vocabLapsesLoadedFlag() {
+  static bool loaded = false;
+  return loaded;
+}
+
+inline std::string vocabSanitizeTsvField(const std::string& raw) {
+  std::string out;
+  out.reserve(raw.size());
+  for (char c : raw) {
+    if (c == '\t' || c == '\r' || c == '\n') out.push_back(' ');
+    else out.push_back(c);
+  }
+  return vocabTrim(out);
+}
+
+inline void loadVocabLapses() {
+  if (vocabLapsesLoadedFlag()) return;
+  vocabLapsesLoadedFlag() = true;
+  auto& m = vocabLapseMap();
+  m.clear();
+  HalFile f;
+  if (!Storage.openFileForRead("X4P", VOCAB_LAPSE_PATH, f)) return;
+  std::string data;
+  char chunk[512];
+  size_t total = 0;
+  while (total < 65536) {
+    const int n = f.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
+    if (n <= 0) break;
+    data.append(chunk, static_cast<size_t>(n));
+    total += static_cast<size_t>(n);
+  }
+  f.close();
+  size_t pos = 0;
+  while (pos < data.size()) {
+    size_t eol = data.find('\n', pos);
+    if (eol == std::string::npos) eol = data.size();
+    std::string line = data.substr(pos, eol - pos);
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    pos = eol + 1;
+    const size_t t = line.find('\t');
+    if (t == std::string::npos || t == 0) continue;
+    const unsigned cnt = static_cast<unsigned>(strtoul(line.c_str() + t + 1, nullptr, 10));
+    if (cnt > 0) m[line.substr(0, t)] = static_cast<uint16_t>(std::min<unsigned>(cnt, 65000));
+  }
+}
+
+inline void saveVocabLapses() {
+  const auto& m = vocabLapseMap();
+  std::string out;
+  out.reserve(m.size() * 20);
+  char tail[24];
+  for (const auto& kv : m) {
+    if (kv.first.empty() || kv.second == 0) continue;
+    const int n = snprintf(tail, sizeof(tail), "\t%u\n", static_cast<unsigned>(kv.second));
+    if (n <= 0) continue;
+    out += kv.first;
+    out += tail;
+  }
+  HalFile f;
+  if (Storage.openFileForWrite("X4P", VOCAB_LAPSE_PATH, f)) {
+    f.write(reinterpret_cast<const uint8_t*>(out.data()), out.size());
+    f.close();
+  }
+}
+
+inline bool appendHardWordTsv(const std::string& word, const std::string& ipa,
+                              const std::string& meaning, const std::string& example) {
+  const std::string w = vocabSanitizeTsvField(word);
+  if (w.empty()) return false;
+  std::string existing;
+  HalFile rf;
+  if (Storage.openFileForRead("X4P", VOCAB_HARD_TSV_PATH, rf)) {
+    char chunk[512];
+    size_t total = 0;
+    while (total < 131072) {
+      const int n = rf.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
+      if (n <= 0) break;
+      existing.append(chunk, static_cast<size_t>(n));
+      total += static_cast<size_t>(n);
+    }
+    rf.close();
+  }
+  const std::string needle = w + "\t";
+  size_t pos = 0;
+  while (pos < existing.size()) {
+    size_t eol = existing.find('\n', pos);
+    if (eol == std::string::npos) eol = existing.size();
+    if (eol - pos >= needle.size() && existing.compare(pos, needle.size(), needle) == 0) {
+      return false;
+    }
+    pos = eol + 1;
+  }
+  if (existing.empty()) {
+    existing = "# Sổ từ khó (tự lưu khi bấm Quên >= 2 lần)\n# word\tIPA\tmeaning\texample\n";
+  } else if (existing.back() != '\n') {
+    existing.push_back('\n');
+  }
+  existing += w;
+  existing.push_back('\t');
+  existing += vocabSanitizeTsvField(ipa);
+  existing.push_back('\t');
+  existing += vocabSanitizeTsvField(meaning);
+  existing.push_back('\t');
+  existing += vocabSanitizeTsvField(example);
+  existing.push_back('\n');
+  HalFile wf;
+  if (!Storage.openFileForWrite("X4P", VOCAB_HARD_TSV_PATH, wf)) return false;
+  wf.write(reinterpret_cast<const uint8_t*>(existing.data()), existing.size());
+  wf.close();
+  return true;
+}
+
+inline bool recordVocabForget(const std::string& word, const std::string& ipa,
+                              const std::string& meaning, const std::string& example) {
+  if (word.empty()) return false;
+  loadVocabLapses();
+  auto& m = vocabLapseMap();
+  const uint16_t cnt = ++m[word];
+  saveVocabLapses();
+  if (cnt >= 2) {
+    return appendHardWordTsv(word, ipa, meaning, example);
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------
 // Persistent SM-2 Vocab SRS Progress (/.crosspoint/vocab_srs.tsv)
 // Format per line: word \t reps \t intervalDays \t ease_x100 \t dueEpochDay
 // ---------------------------------------------------------------------------
@@ -1125,6 +1627,7 @@ inline void recordVocabReview(const std::string& word, int quality) {
     entries.push_back(e);
     found = &entries.back();
   }
+  const bool firstTimeLearning = (found->reps == 0);
   SrsState st;
   st.reps = found->reps;
   st.intervalDays = found->intervalDays;
@@ -1134,6 +1637,17 @@ inline void recordVocabReview(const std::string& word, int quality) {
   found->intervalDays = st.intervalDays;
   found->easeX100 = static_cast<int>(st.ease * 100.0f + 0.5f);
   const uint32_t today = currentEpochDay();
+  const bool wasNewWord = firstTimeLearning;
+  if (wasNewWord) {
+    loadVocabPrefs();
+    auto& p = vocabPrefsState();
+    if (today > 0 && p.newTodayDay != today) {
+      p.newTodayDay = today;
+      p.newTodayCount = 0;
+    }
+    ++p.newTodayCount;
+    saveVocabPrefs();
+  }
   found->dueDay = (quality < 3) ? today : (today + static_cast<uint32_t>(std::max(1, st.intervalDays)));
   loadStats();
   rollDayIfNeeded(currentEpochDay());

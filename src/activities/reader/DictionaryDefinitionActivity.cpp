@@ -62,7 +62,7 @@ void appendWordToReadingTsv(const std::string& word, const std::string& def) {
   for (char& c : cleanDef) {
     if (c == '\t' || c == '\n' || c == '\r') c = ' ';
   }
-  if (cleanDef.size() > 140) cleanDef.resize(utf8SafeTruncateBuffer(cleanDef.data(), 140));
+  if (cleanDef.size() > 700) cleanDef.resize(utf8SafeTruncateBuffer(cleanDef.data(), 700));
 
   if (!Storage.exists("/Vocab")) {
     Storage.mkdir("/Vocab");
@@ -183,7 +183,7 @@ bool DictionaryDefinitionActivity::prepareDefinition(Definition& next, const boo
   std::replace(next.text.begin(), next.text.end(), '\0', '\n');
   if (!next.headword.empty() && !next.text.empty()) {
     std::string snippet = next.text.substr(0, utf8SafeTruncateBuffer(next.text.data(),
-                                                                    std::min<size_t>(next.text.size(), 600)));
+                                                                    std::min<size_t>(next.text.size(), 1500)));
     if (htmlDefinition) snippet = htmlToPlainText(std::move(snippet), DICTIONARY_PLAIN_HEADWORD_MARKER);
     for (char& c : snippet) {
       if (static_cast<unsigned char>(c) < 0x20) c = ' ';

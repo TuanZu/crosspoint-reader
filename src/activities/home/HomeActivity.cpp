@@ -829,20 +829,8 @@ static inline int zenixLineH(const GfxRenderer& renderer, const int fontId) {
 }
 
 static inline std::string sanitizeZenixIpa(const std::string& raw) {
-  std::string out;
-  out.reserve(raw.size());
-  for (size_t i = 0; i < raw.size();) {
-    const unsigned char c = static_cast<unsigned char>(raw[i]);
-    if (c == 0xCB && i + 1 < raw.size()) {
-      const unsigned char c2 = static_cast<unsigned char>(raw[i + 1]);
-      if (c2 == 0x90) { out.push_back(':'); i += 2; continue; }  // ː -> :
-      if (c2 == 0x88) { out.push_back('\''); i += 2; continue; } // ˈ -> '
-      if (c2 == 0x8C) { out.push_back(','); i += 2; continue; }  // ˌ -> ,
-    }
-    out.push_back(raw[i]);
-    ++i;
-  }
-  return out;
+  // All 5 built-in Ubuntu fonts include the full IPA glyph set natively (since v118).
+  return raw;
 }
 
 // A square or landscape cover would lose its sides if it filled a portrait frame. For those,
@@ -1330,6 +1318,11 @@ static uint32_t gZenixDeckLearnedWords = 0;
 static uint32_t gZenixDeckDueWords = 0;
 // Random sample of meanings from the whole deck, used as wrong quiz answers
 static std::vector<std::string> gZenixMeaningPool;
+static std::vector<std::string> gZenixWordPool;
+static bool gZenixQuizIsViToEn = false;
+static std::vector<size_t> gZenixQuizWrongIdx;
+static bool gZenixQuizWrongMode = false;
+static size_t gZenixQuizWrongPos = 0;
 static int gZenixQuizCount = 0;
 
 static std::string cleanZenixDeckName(const std::string& path) {
@@ -1390,6 +1383,11 @@ void HomeActivity::loadZenixVocab() {
   zenixCards.clear();
   zenixDecks.clear();
   gZenixMeaningPool.clear();
+  gZenixWordPool.clear();
+  gZenixQuizWrongIdx.clear();
+  gZenixQuizWrongMode = false;
+  gZenixQuizWrongPos = 0;
+  X4ProRuntime::loadVocabPrefs();
   HalFile dir = Storage.open("/Vocab", O_RDONLY);
   if (dir && dir.isDirectory()) {
     char nm[128];
@@ -1413,6 +1411,12 @@ void HomeActivity::loadZenixVocab() {
     else if (Storage.exists(X4ProRuntime::VOCAB_COMMON_TSV_PATH)) zenixDecks.emplace_back(X4ProRuntime::VOCAB_COMMON_TSV_PATH);
   }
   if (zenixDecks.empty()) return;
+  static bool sDeckIdxRestored = false;
+  if (!sDeckIdxRestored) {
+    sDeckIdxRestored = true;
+    const size_t savedIdx = static_cast<size_t>(X4ProRuntime::vocabDeckIdxPref());
+    if (savedIdx < zenixDecks.size()) zenixDeckIdx = savedIdx;
+  }
   if (zenixDeckIdx >= zenixDecks.size()) zenixDeckIdx = 0;
 
   gZenixDeckTotalWords = 0;
@@ -1440,6 +1444,8 @@ void HomeActivity::loadZenixVocab() {
   };
 
   std::unordered_set<std::string> seenWords;
+  const uint32_t newCap = X4ProRuntime::vocabDailyNewRemaining();
+  uint32_t newLoaded = 0;
 
   while (true) {
     line.clear();
@@ -1449,42 +1455,27 @@ void HomeActivity::loadZenixVocab() {
       if (ch < 0) break;
       gotAny = true;
       if (ch == '\n') break;
-      if (ch != '\r' && line.size() < 960) line.push_back(static_cast<char>(ch));
+      if (ch != '\r' && line.size() < 1600) line.push_back(static_cast<char>(ch));
     }
     if (!gotAny && line.empty()) break;
-    if (line.empty() || line[0] == '#') continue;
-
-    const size_t t1 = line.find('\t');
-    if (t1 == std::string::npos || t1 == 0) continue;
-    const std::string wText = line.substr(0, t1);
-    if (wText == "word" || wText == "Word") continue;
+    X4ProRuntime::VocabRow row;
+    if (!X4ProRuntime::parseVocabRow(line, row)) continue;  // header, or no meaning to show
+    const std::string wText = row.word;
     // The same word can be saved by the lookup history and again by "+ Ôn tập"
     if (!seenWords.insert(wText).second) continue;
-    // Lookup-history rows are word, headword, definition, book, timestamp: reshape to word, meaning, example
-    if (std::count(line.begin(), line.end(), '\t') == 4 &&
-        line.find_first_not_of("0123456789", line.rfind('\t') + 1) == std::string::npos) {
-      const size_t a = line.find('\t', t1 + 1);
-      const size_t b = line.find('\t', a + 1);
-      const size_t c = line.find('\t', b + 1);
-      std::string meaning;
-      bool inTag = false;
-      for (const char ch : line.substr(a + 1, b - a - 1)) {
-        if (ch == '<') inTag = true;
-        else if (ch == '>') inTag = false;
-        else if (!inTag) meaning.push_back(ch);
-      }
-      line = wText + "\t" + meaning + "\t\t\t" + line.substr(b + 1, c - b - 1);
-    }
 
     ++gZenixDeckTotalWords;
     {
-      const size_t mEnd = line.find('\t', t1 + 1);
-      std::string m = line.substr(t1 + 1, mEnd == std::string::npos ? std::string::npos : mEnd - t1 - 1);
+      std::string m = row.meaning;
       if (gZenixMeaningPool.size() < 64) {
         gZenixMeaningPool.push_back(std::move(m));
+        gZenixWordPool.push_back(wText);
       } else {
         const long slot = random(static_cast<long>(gZenixDeckTotalWords));
-        if (slot < 64) gZenixMeaningPool[slot] = std::move(m);
+        if (slot < 64) {
+          gZenixMeaningPool[slot] = std::move(m);
+          if (static_cast<size_t>(slot) < gZenixWordPool.size()) gZenixWordPool[slot] = wText;
+        }
       }
     }
     const bool learned = X4ProRuntime::isVocabWordLearned(wText);
@@ -1492,39 +1483,30 @@ void HomeActivity::loadZenixVocab() {
     if (learned) ++gZenixDeckLearnedWords;
     if (due) ++gZenixDeckDueWords;
 
-    const bool keepDue = due && (zenixCards.size() < 400);
+    const bool allowNew = learned || (newLoaded < newCap);
+    const bool keepDue = due && allowNew && (zenixCards.size() < 400);
+    if (keepDue && !learned) ++newLoaded;
     const bool keepFallback = !due && (zenixCards.size() == 0 && reviewLater.size() < 64);
     if (!keepDue && !keepFallback) continue;
 
-    const size_t t2 = line.find('\t', t1 + 1);
-    const size_t t3 = (t2 == std::string::npos) ? std::string::npos : line.find('\t', t2 + 1);
     VocabCard card;
     card.word = wText;
-    if (t2 == std::string::npos) {
-      card.meaning = line.substr(t1 + 1);
-    } else {
-      card.meaning = line.substr(t1 + 1, t2 - t1 - 1);
-      if (t3 == std::string::npos) {
-        const std::string c3 = line.substr(t2 + 1);
-        if (!c3.empty() && c3.front() == '/') card.ipa = c3;
-        else card.example = c3;
-      } else {
-        card.ipa = line.substr(t2 + 1, t3 - t2 - 1);
-        const size_t t4 = line.find('\t', t3 + 1);
-        if (t4 == std::string::npos) {
-          card.example = line.substr(t3 + 1);
-        } else {
-          card.example = line.substr(t3 + 1, t4 - t3 - 1);
-          card.hanviet = line.substr(t4 + 1);
-        }
-      }
-    }
+    card.meaning = row.meaning;
+    card.ipa = row.ipa;
+    card.example = row.example;
+    card.hanviet = row.hanviet;
     if (due) zenixCards.push_back(std::move(card));
     else reviewLater.push_back(std::move(card));
   }
   f.close();
   if (zenixCards.empty() && !reviewLater.empty()) {
     zenixCards = std::move(reviewLater);
+  }
+  if (X4ProRuntime::vocabShuffle() && zenixCards.size() > 1) {
+    for (size_t i = zenixCards.size() - 1; i > 0; --i) {
+      const size_t j = static_cast<size_t>(random(static_cast<long>(i + 1)));
+      std::swap(zenixCards[i], zenixCards[j]);
+    }
   }
 }
 
@@ -1655,7 +1637,8 @@ void HomeActivity::renderZenixBottomBar() const {
 }
 
 static void drawZenixWrappedLines(const GfxRenderer& renderer, int fontId, int x, int& y, int maxW,
-                                  const std::string& text, int maxLines, EpdFontFamily::Style style);
+                                  const std::string& text, int maxLines, EpdFontFamily::Style style,
+                                  bool black = true);
 
 struct ZenixClockGlyph { char ch; uint8_t w; uint8_t h; int8_t xoff; int8_t top; uint8_t adv; uint16_t offset; };
 static const uint8_t kZenixClockBitmap[1731] = {
@@ -2520,7 +2503,7 @@ static bool fetchOpenMeteoWeatherOnline(std::string& statusOut) {
 }
 
 static void drawZenixWrappedLines(const GfxRenderer& renderer, const int fontId, const int x, int& y, const int maxW,
-                           const std::string& text, const int maxLines, const EpdFontFamily::Style style) {
+                           const std::string& text, const int maxLines, const EpdFontFamily::Style style, const bool black) {
   if (text.empty() || maxLines <= 0) return;
   const int lh = renderer.getLineHeight(fontId) > 0 ? renderer.getLineHeight(fontId) : 20;
   std::string line;
@@ -2539,17 +2522,17 @@ static void drawZenixWrappedLines(const GfxRenderer& renderer, const int fontId,
       if (!line.empty()) {
         if (drawn == maxLines - 1) {
           const std::string trunc = renderer.truncatedText(fontId, (line + " " + word).c_str(), maxW, style);
-          renderer.drawText(fontId, x, y, trunc.c_str(), true, style);
+          renderer.drawText(fontId, x, y, trunc.c_str(), black, style);
           y += lh + 2;
           return;
         }
-        renderer.drawText(fontId, x, y, line.c_str(), true, style);
+        renderer.drawText(fontId, x, y, line.c_str(), black, style);
         y += lh + 2;
         ++drawn;
         line = word;
       } else {
         const std::string trunc = renderer.truncatedText(fontId, word.c_str(), maxW, style);
-        renderer.drawText(fontId, x, y, trunc.c_str(), true, style);
+        renderer.drawText(fontId, x, y, trunc.c_str(), black, style);
         y += lh + 2;
         ++drawn;
         line.clear();
@@ -2557,7 +2540,7 @@ static void drawZenixWrappedLines(const GfxRenderer& renderer, const int fontId,
     }
     if (j < text.size() && text[j] == '\n') {
       if (!line.empty() && drawn < maxLines) {
-        renderer.drawText(fontId, x, y, line.c_str(), true, style);
+        renderer.drawText(fontId, x, y, line.c_str(), black, style);
         y += lh + 2;
         ++drawn;
         line.clear();
@@ -2568,7 +2551,7 @@ static void drawZenixWrappedLines(const GfxRenderer& renderer, const int fontId,
   }
   if (!line.empty() && drawn < maxLines) {
     const std::string trunc = renderer.truncatedText(fontId, line.c_str(), maxW, style);
-    renderer.drawText(fontId, x, y, trunc.c_str(), true, style);
+    renderer.drawText(fontId, x, y, trunc.c_str(), black, style);
     y += lh + 2;
   }
 }
@@ -2743,7 +2726,9 @@ void HomeActivity::renderZenixVocab() {
            static_cast<unsigned long>(gZenixDeckDueWords),
            static_cast<unsigned long>(gZenixDeckLearnedWords),
            static_cast<unsigned long>(totalW));
-  snprintf(c2, sizeof(c2), "Bộ từ %u / %u  ·  Đang nạp %u thẻ vào RAM",
+  snprintf(c2, sizeof(c2), "Mới hôm nay: %u / %u  ·  Bộ từ %u / %u (%u thẻ)",
+           static_cast<unsigned>(X4ProRuntime::vocabNewTodayCount()),
+           static_cast<unsigned>(X4ProRuntime::vocabDailyNewLimit()),
            zenixDecks.empty() ? 0u : static_cast<unsigned>(zenixDeckIdx + 1),
            static_cast<unsigned>(zenixDecks.size()),
            static_cast<unsigned>(zenixCards.size()));
@@ -2785,21 +2770,60 @@ void HomeActivity::renderZenixVocab() {
   for (int bi = 1; bi < 5; ++bi) gZenixVocabBtnY[bi] = vbStart + bi * (vbH + vbGap);
 
   char b1[48];
-  snprintf(b1, sizeof(b1), "Học ngay (%lu)", static_cast<unsigned long>(gZenixDeckDueWords));
+  snprintf(b1, sizeof(b1), "Học ngay (%u)", static_cast<unsigned>(zenixCards.size()));
   renderer.fillRoundedRect(32, gZenixVocabBtnY[0], w - 64, vbH, 12, Color::Black);
   drawZenixPillText(renderer, UI_12_FONT_ID, 32, gZenixVocabBtnY[0], w - 64, vbH, b1, false, EpdFontFamily::BOLD);
 
+  char b2[64];
+  snprintf(b2, sizeof(b2), "Kiểm tra (%s)", X4ProRuntime::vocabQuizDirLabel(X4ProRuntime::vocabQuizDir()));
   renderer.drawRoundedRect(32, gZenixVocabBtnY[1], w - 64, vbH, 2, 12, true);
-  drawZenixPillText(renderer, UI_12_FONT_ID, 32, gZenixVocabBtnY[1], w - 64, vbH, "Kiểm tra", true, EpdFontFamily::REGULAR);
+  drawZenixPillText(renderer, UI_12_FONT_ID, 32, gZenixVocabBtnY[1], w - 64, vbH, b2, true, EpdFontFamily::REGULAR);
 
   renderer.drawRoundedRect(32, gZenixVocabBtnY[2], w - 64, vbH, 2, 12, true);
   drawZenixPillText(renderer, UI_12_FONT_ID, 32, gZenixVocabBtnY[2], w - 64, vbH, "Đổi bộ từ", true, EpdFontFamily::REGULAR);
 
-  renderer.drawRoundedRect(32, gZenixVocabBtnY[3], w - 64, vbH, 2, 12, true);
-  drawZenixPillText(renderer, UI_12_FONT_ID, 32, gZenixVocabBtnY[3], w - 64, vbH, "Quay lại Home", true, EpdFontFamily::REGULAR);
+  // Row 3: 3-pill daily new-word limit selector (20 / 30 / 50 từ/ngày)
+  static const uint8_t kNewLimits[3] = {20, 30, 50};
+  const uint8_t activeLim = X4ProRuntime::vocabDailyNewLimit();
+  const int pGap = 10;
+  const int pTotalW = w - 64;
+  const int pW = (pTotalW - pGap * 2) / 3;
+  for (int pi = 0; pi < 3; ++pi) {
+    const int px = 32 + pi * (pW + pGap);
+    const bool sel = (activeLim == kNewLimits[pi]);
+    if (sel) renderer.fillRoundedRect(px, gZenixVocabBtnY[3], pW, vbH, 12, Color::Black);
+    else renderer.drawRoundedRect(px, gZenixVocabBtnY[3], pW, vbH, 2, 12, true);
+    char lb[24];
+    snprintf(lb, sizeof(lb), "%u từ/ngày", static_cast<unsigned>(kNewLimits[pi]));
+    drawZenixPillText(renderer, UI_10_FONT_ID, px, gZenixVocabBtnY[3], pW, vbH, lb, !sel,
+                      sel ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+  }
 
-  renderer.drawRoundedRect(32, gZenixVocabBtnY[4], w - 64, vbH, 2, 12, true);
-  drawZenixPillText(renderer, UI_12_FONT_ID, 32, gZenixVocabBtnY[4], w - 64, vbH, "Thống kê đọc", true, EpdFontFamily::REGULAR);
+  // Row 4: 3 compact pills [Chiều KT | Trộn thẻ | Hiện/Ẩn IPA]
+  {
+    const int pGap4 = 8;
+    const int pW4 = (w - 64 - pGap4 * 2) / 3;
+    const uint8_t qDir = X4ProRuntime::vocabQuizDir();
+    const char* dirShort = (qDir == 1) ? "Việt-Anh" : (qDir == 2 ? "2 chiều" : "Anh-Việt");
+    renderer.drawRoundedRect(32, gZenixVocabBtnY[4], pW4, vbH, 2, 12, true);
+    drawZenixPillText(renderer, UI_10_FONT_ID, 32, gZenixVocabBtnY[4], pW4, vbH, dirShort, true, EpdFontFamily::REGULAR);
+
+    const bool shufOn = X4ProRuntime::vocabShuffle();
+    const int sx = 32 + pW4 + pGap4;
+    if (shufOn) renderer.fillRoundedRect(sx, gZenixVocabBtnY[4], pW4, vbH, 12, Color::Black);
+    else renderer.drawRoundedRect(sx, gZenixVocabBtnY[4], pW4, vbH, 2, 12, true);
+    drawZenixPillText(renderer, UI_10_FONT_ID, sx, gZenixVocabBtnY[4], pW4, vbH,
+                      shufOn ? "Trộn: Bật" : "Trộn: Tắt", !shufOn,
+                      shufOn ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+
+    const bool hideIpa = X4ProRuntime::vocabHideIpa();
+    const int ix = 32 + (pW4 + pGap4) * 2;
+    if (hideIpa) renderer.fillRoundedRect(ix, gZenixVocabBtnY[4], pW4, vbH, 12, Color::Black);
+    else renderer.drawRoundedRect(ix, gZenixVocabBtnY[4], pW4, vbH, 2, 12, true);
+    drawZenixPillText(renderer, UI_10_FONT_ID, ix, gZenixVocabBtnY[4], pW4, vbH,
+                      hideIpa ? "IPA: Ẩn" : "IPA: Hiện", !hideIpa,
+                      hideIpa ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+  }
 
   renderZenixBottomBar();
   if (!zenixMoreOpen && gZenixVocabFocus >= 0) {
@@ -2845,12 +2869,13 @@ void HomeActivity::renderZenixFlashcard() {
   const bool validIpa = !card.ipa.empty() && (card.ipa.front() == '/' || card.ipa.front() == '[');
   const std::string ipaDisp = validIpa ? sanitizeZenixIpa(card.ipa) : std::string();
   if (!zenixCardBack) {
-    const int totalH = ipaDisp.empty() ? lh18 : (lh18 + 8 + lh12);
+    const std::string frontIpa = X4ProRuntime::vocabHideIpa() ? std::string() : ipaDisp;
+    const int totalH = frontIpa.empty() ? lh18 : (lh18 + 8 + lh12);
     const int wy = 98 + (cardH - totalH) / 2;
     const std::string wShort = renderer.truncatedText(NOTOSANS_18_FONT_ID, card.word.c_str(), w - 80, EpdFontFamily::BOLD);
     renderer.drawCenteredText(NOTOSANS_18_FONT_ID, wy, wShort.c_str(), true, EpdFontFamily::BOLD);
-    if (!ipaDisp.empty()) {
-      const std::string iShort = renderer.truncatedText(UI_12_FONT_ID, ipaDisp.c_str(), w - 80);
+    if (!frontIpa.empty()) {
+      const std::string iShort = renderer.truncatedText(UI_12_FONT_ID, frontIpa.c_str(), w - 80);
       renderer.drawCenteredText(UI_12_FONT_ID, wy + lh18 + 8, iShort.c_str(), true);
     }
     renderer.drawCenteredText(UI_12_FONT_ID, 98 + cardH - lh12 - 20, "Chạm vào thẻ để xem nghĩa", true);
@@ -2913,20 +2938,28 @@ void HomeActivity::prepareZenixQuizQuestion() {
   zenixQuizAnswerIdx = 0;
   gZenixQuizCount = 0;
   if (zenixCards.empty()) return;
+  const uint8_t dir = X4ProRuntime::vocabQuizDir();
+  gZenixQuizIsViToEn = (dir == 1) ? true : (dir == 2 ? (random(2) == 1) : false);
   const size_t n = zenixCards.size();
   const size_t cur = zenixCardIdx % n;
-  // Option index < n is a card, otherwise an entry of the meaning pool
-  const auto meaningOf = [&](const size_t i) -> const std::string& {
-    return i < n ? zenixCards[i].meaning : gZenixMeaningPool[i - n];
+  const auto optionTextOf = [&](const size_t i) -> std::string {
+    if (gZenixQuizIsViToEn) {
+      return i < n ? zenixCards[i].word : gZenixWordPool[i - n];
+    }
+    const std::string& rawM = i < n ? zenixCards[i].meaning : gZenixMeaningPool[i - n];
+    return X4ProRuntime::compactVocabQuizMeaning(rawM);
   };
-  const size_t total = n + gZenixMeaningPool.size();
+  const size_t poolSz = gZenixQuizIsViToEn ? gZenixWordPool.size() : gZenixMeaningPool.size();
+  const size_t total = n + poolSz;
   size_t picks[4] = {cur, cur, cur, cur};
   int count = 1;
   const size_t start = static_cast<size_t>(random(static_cast<long>(total)));
   for (size_t step = 0; step < total && count < 4; ++step) {
     const size_t cand = (start + step) % total;
+    const std::string candTxt = optionTextOf(cand);
+    if (candTxt.empty()) continue;
     bool dup = false;
-    for (int j = 0; j < count && !dup; ++j) dup = meaningOf(picks[j]) == meaningOf(cand);
+    for (int j = 0; j < count && !dup; ++j) dup = (optionTextOf(picks[j]) == candTxt);
     if (!dup) picks[count++] = cand;
   }
   const int answer = static_cast<int>(random(count));
@@ -2955,15 +2988,28 @@ void HomeActivity::renderZenixQuiz() {
   renderer.drawRoundedRect(24, 102, w - 48, 178, 2, 14, true);
   const int lh18 = zenixLineH(renderer, NOTOSANS_18_FONT_ID);
   const int lh12 = zenixLineH(renderer, UI_12_FONT_ID);
-  const bool validIpa = !card.ipa.empty() && (card.ipa.front() == '/' || card.ipa.front() == '[');
-  const std::string ipaDisp = validIpa ? sanitizeZenixIpa(card.ipa) : std::string();
-  const int topH = ipaDisp.empty() ? lh18 : (lh18 + 8 + lh12);
-  const int wy = 102 + (178 - topH) / 2;
-  const std::string quizWord =
-      renderer.truncatedText(NOTOSANS_18_FONT_ID, card.word.c_str(), w - 80, EpdFontFamily::BOLD);
-  renderer.drawCenteredText(NOTOSANS_18_FONT_ID, wy, quizWord.c_str(), true, EpdFontFamily::BOLD);
-  if (!ipaDisp.empty()) {
-    renderer.drawCenteredText(UI_12_FONT_ID, wy + lh18 + 8, ipaDisp.c_str(), true);
+  const int lh10 = zenixLineH(renderer, UI_10_FONT_ID);
+  if (gZenixQuizIsViToEn) {
+    const std::string promptM = X4ProRuntime::compactVocabQuizMeaning(card.meaning);
+    const int pMaxW = w - 88;
+    const int pW1 = renderer.getTextWidth(UI_12_FONT_ID, promptM.c_str(), EpdFontFamily::BOLD);
+    if (pW1 <= pMaxW) {
+      renderer.drawCenteredText(UI_12_FONT_ID, 102 + (178 - lh12) / 2, promptM.c_str(), true, EpdFontFamily::BOLD);
+    } else {
+      int py = 102 + 24;
+      drawZenixWrappedLines(renderer, UI_12_FONT_ID, 44, py, pMaxW, promptM, 4, EpdFontFamily::BOLD);
+    }
+  } else {
+    const bool validIpa = !card.ipa.empty() && (card.ipa.front() == '/' || card.ipa.front() == '[');
+    const std::string ipaDisp = (validIpa && !X4ProRuntime::vocabHideIpa()) ? sanitizeZenixIpa(card.ipa) : std::string();
+    const int topH = ipaDisp.empty() ? lh18 : (lh18 + 8 + lh12);
+    const int wy = 102 + (178 - topH) / 2;
+    const std::string quizWord =
+        renderer.truncatedText(NOTOSANS_18_FONT_ID, card.word.c_str(), w - 80, EpdFontFamily::BOLD);
+    renderer.drawCenteredText(NOTOSANS_18_FONT_ID, wy, quizWord.c_str(), true, EpdFontFamily::BOLD);
+    if (!ipaDisp.empty()) {
+      renderer.drawCenteredText(UI_12_FONT_ID, wy + lh18 + 8, ipaDisp.c_str(), true);
+    }
   }
 
   if (gZenixQuizCount < 2) {
@@ -2983,8 +3029,11 @@ void HomeActivity::renderZenixQuiz() {
 
     const char* prefix[4] = {"A. ", "B. ", "C. ", "D. "};
     const size_t opt = static_cast<size_t>(zenixQuizOptions[i]);
-    std::string optText = std::string(prefix[i]) +
-                          (opt < zenixCards.size() ? zenixCards[opt].meaning : gZenixMeaningPool[opt - zenixCards.size()]);
+    const std::string optBody = gZenixQuizIsViToEn
+                                    ? (opt < zenixCards.size() ? zenixCards[opt].word : gZenixWordPool[opt - zenixCards.size()])
+                                    : X4ProRuntime::compactVocabQuizMeaning(
+                                          opt < zenixCards.size() ? zenixCards[opt].meaning : gZenixMeaningPool[opt - zenixCards.size()]);
+    std::string optText = std::string(prefix[i]) + optBody;
     const int optMaxW = w - 84;
     const int optW1 = renderer.getTextWidth(UI_12_FONT_ID, optText.c_str(),
                                             (filledBlack || isPicked) ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
@@ -2993,9 +3042,9 @@ void HomeActivity::renderZenixQuiz() {
       renderer.drawText(UI_12_FONT_ID, 40, ty, optText.c_str(), !filledBlack,
                         (filledBlack || isPicked) ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
     } else {
-      int ty = oy + std::max(8, (oh - lh12 * 2) / 2);
+      int ty = oy + std::max(8, (oh - lh10 * 2) / 2);
       drawZenixWrappedLines(renderer, UI_10_FONT_ID, 40, ty, optMaxW, optText, 2,
-                            (filledBlack || isPicked) ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+                            (filledBlack || isPicked) ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR, !filledBlack);
     }
   }
 
@@ -3005,9 +3054,28 @@ void HomeActivity::renderZenixQuiz() {
 
   if (zenixQuizPicked >= 0) {
     const bool right = (zenixQuizPicked == zenixQuizAnswerIdx);
-    renderer.fillRoundedRect(24, 706, w - 48, 56, 12, Color::Black);
-    drawZenixPillText(renderer, UI_12_FONT_ID, 24, 706, w - 48, 56,
-                      right ? "Chính xác! Câu tiếp >" : "Chưa đúng · Câu tiếp >", false, EpdFontFamily::BOLD);
+    if (!right && !card.example.empty()) {
+      const std::string exLine = renderer.truncatedText(UI_10_FONT_ID, card.example.c_str(), w - 48);
+      renderer.drawText(UI_10_FONT_ID, 24, 682, exLine.c_str(), true);
+    }
+    if (!gZenixQuizWrongMode && !gZenixQuizWrongIdx.empty()) {
+      const int qGap = 10;
+      const int qW1 = (w - 48 - qGap) * 60 / 100;
+      const int qW2 = (w - 48 - qGap) - qW1;
+      renderer.fillRoundedRect(24, 706, qW1, 56, 12, Color::Black);
+      drawZenixPillText(renderer, UI_10_FONT_ID, 24, 706, qW1, 56,
+                        right ? "Đúng! Câu tiếp >" : "Sai · Câu tiếp >", false, EpdFontFamily::BOLD);
+      char wb[32];
+      snprintf(wb, sizeof(wb), "Ôn %u từ sai", static_cast<unsigned>(gZenixQuizWrongIdx.size()));
+      renderer.drawRoundedRect(24 + qW1 + qGap, 706, qW2, 56, 2, 12, true);
+      drawZenixPillText(renderer, UI_10_FONT_ID, 24 + qW1 + qGap, 706, qW2, 56, wb, true, EpdFontFamily::BOLD);
+    } else {
+      renderer.fillRoundedRect(24, 706, w - 48, 56, 12, Color::Black);
+      const char* nextLbl = gZenixQuizWrongMode
+                                ? (right ? "Đúng! Từ sai tiếp >" : "Sai · Từ sai tiếp >")
+                                : (right ? "Chính xác! Câu tiếp >" : "Chưa đúng · Câu tiếp >");
+      drawZenixPillText(renderer, UI_12_FONT_ID, 24, 706, w - 48, 56, nextLbl, false, EpdFontFamily::BOLD);
+    }
   }
 }
 
@@ -3475,15 +3543,51 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
           zenixQuizPicked = i;
           ++zenixQuizTotal;
           const bool ok = (i == zenixQuizAnswerIdx);
-          if (ok) ++zenixQuizCorrect;
-          X4ProRuntime::recordVocabReview(zenixCards[zenixCardIdx % zenixCards.size()].word, ok ? 4 : 1);
+          const size_t cur = zenixCardIdx % zenixCards.size();
+          const auto& cc = zenixCards[cur];
+          if (ok) {
+            ++zenixQuizCorrect;
+          } else {
+            if (!gZenixQuizWrongMode) {
+              if (std::find(gZenixQuizWrongIdx.begin(), gZenixQuizWrongIdx.end(), cur) == gZenixQuizWrongIdx.end()) {
+                gZenixQuizWrongIdx.push_back(cur);
+              }
+            }
+            if (X4ProRuntime::recordVocabForget(cc.word, cc.ipa, cc.meaning, cc.example)) {
+              gZenixToast = std::string("Đã lưu ") + cc.word + " vào Sổ từ khó";
+              gZenixToastUntilMs = millis() + 2500;
+            }
+          }
+          X4ProRuntime::recordVocabReview(cc.word, ok ? 4 : 1);
           haptic_feedback::touchAction();
           requestUpdate();
           return true;
         }
       }
     } else if (ty >= 700 && ty <= 770) {
-      zenixCardIdx = (zenixCardIdx + 1) % zenixCards.size();
+      const int qGap = 10;
+      const int qSplitX = 24 + (w - 48 - qGap) * 60 / 100 + qGap / 2;
+      if (!gZenixQuizWrongMode && !gZenixQuizWrongIdx.empty() && tx >= qSplitX) {
+        gZenixQuizWrongMode = true;
+        gZenixQuizWrongPos = 0;
+        zenixCardIdx = gZenixQuizWrongIdx[0];
+        gZenixToast = "Đang ôn lại các từ vừa sai";
+        gZenixToastUntilMs = millis() + 2000;
+      } else if (gZenixQuizWrongMode) {
+        ++gZenixQuizWrongPos;
+        if (gZenixQuizWrongPos >= gZenixQuizWrongIdx.size()) {
+          gZenixQuizWrongMode = false;
+          gZenixQuizWrongIdx.clear();
+          gZenixQuizWrongPos = 0;
+          zenixCardIdx = (zenixCardIdx + 1) % zenixCards.size();
+          gZenixToast = "Hoàn tất ôn lại từ sai!";
+          gZenixToastUntilMs = millis() + 2500;
+        } else {
+          zenixCardIdx = gZenixQuizWrongIdx[gZenixQuizWrongPos];
+        }
+      } else {
+        zenixCardIdx = (zenixCardIdx + 1) % zenixCards.size();
+      }
       prepareZenixQuizQuestion();
       haptic_feedback::touchAction();
       requestUpdate();
@@ -3516,6 +3620,9 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
       zenixCardIdx = 0;
       zenixQuizCorrect = 0;
       zenixQuizTotal = 0;
+      gZenixQuizWrongIdx.clear();
+      gZenixQuizWrongMode = false;
+      gZenixQuizWrongPos = 0;
       prepareZenixQuizQuestion();
       zenixView = ZenixView::Quiz;
       requestUpdate();
@@ -3525,6 +3632,7 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
       RenderLock lock;  // the render task reads zenixDecks and zenixCards
       if (zenixDecks.size() > 1) {
         zenixDeckIdx = (zenixDeckIdx + 1) % zenixDecks.size();
+        X4ProRuntime::setVocabDeckIdx(static_cast<uint8_t>(zenixDeckIdx));
       } else {
         gZenixToast = zenixDecks.empty() ? "Chưa tìm thấy file .tsv trong /Vocab/" : "Chỉ có 1 bộ từ trong /Vocab/";
         gZenixToastUntilMs = millis() + 3000;
@@ -3535,12 +3643,39 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
       return true;
     }
     if (ty >= gZenixVocabBtnY[3] && ty <= gZenixVocabBtnY[3] + 48) {
-      zenixView = ZenixView::Dashboard;
+      RenderLock lock;
+      static const uint8_t kNewLimits[3] = {20, 30, 50};
+      const int relX = std::clamp(tx - 32, 0, w - 65);
+      const int pIdx = std::clamp(relX * 3 / (w - 64), 0, 2);
+      X4ProRuntime::setVocabDailyNewLimit(kNewLimits[pIdx]);
+      loadZenixVocab();
+      char tb[48];
+      snprintf(tb, sizeof(tb), "Giới hạn từ mới: %u từ/ngày", static_cast<unsigned>(kNewLimits[pIdx]));
+      gZenixToast = tb;
+      gZenixToastUntilMs = millis() + 2500;
+      haptic_feedback::touchAction();
       requestUpdate();
       return true;
     }
     if (ty >= gZenixVocabBtnY[4] && ty <= gZenixVocabBtnY[4] + 48) {
-      zenixView = ZenixView::Stats;
+      const int relX = std::clamp(tx - 32, 0, w - 65);
+      const int zIdx = std::clamp(relX * 3 / (w - 64), 0, 2);
+      if (zIdx == 0) {
+        X4ProRuntime::cycleVocabQuizDir();
+        char tb[56];
+        snprintf(tb, sizeof(tb), "Chiều kiểm tra: %s", X4ProRuntime::vocabQuizDirLabel(X4ProRuntime::vocabQuizDir()));
+        gZenixToast = tb;
+      } else if (zIdx == 1) {
+        RenderLock lock;
+        X4ProRuntime::toggleVocabShuffle();
+        loadZenixVocab();
+        gZenixToast = X4ProRuntime::vocabShuffle() ? "Đã bật trộn ngẫu nhiên thẻ" : "Đã tắt trộn thẻ";
+      } else {
+        X4ProRuntime::toggleVocabHideIpa();
+        gZenixToast = X4ProRuntime::vocabHideIpa() ? "Đã ẩn IPA ở mặt trước & Kiểm tra" : "Đã hiện IPA đầy đủ";
+      }
+      gZenixToastUntilMs = millis() + 2500;
+      haptic_feedback::touchAction();
       requestUpdate();
       return true;
     }
@@ -3557,7 +3692,14 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
       const int btnIdx = std::clamp((tx - 24) / ((w - 48) / 4), 0, 3);
       static const int kQuality[4] = {1, 3, 4, 5};
       const size_t cur = zenixCardIdx % zenixCards.size();
-      X4ProRuntime::recordVocabReview(zenixCards[cur].word, kQuality[btnIdx]);
+      const auto& cc = zenixCards[cur];
+      if (btnIdx == 0) {
+        if (X4ProRuntime::recordVocabForget(cc.word, cc.ipa, cc.meaning, cc.example)) {
+          gZenixToast = std::string("Đã lưu ") + cc.word + " vào Sổ từ khó";
+          gZenixToastUntilMs = millis() + 2500;
+        }
+      }
+      X4ProRuntime::recordVocabReview(cc.word, kQuality[btnIdx]);
       haptic_feedback::touchAction();
       zenixCardIdx = (zenixCardIdx + 1) % zenixCards.size();
       zenixCardBack = false;
@@ -3680,6 +3822,17 @@ bool HomeActivity::handleZenixButtons() {
     }
     if ((next || prev || ok) && zenixView == ZenixView::Vocab) {
       if (ok && gZenixVocabFocus >= 0) {
+        if (gZenixVocabFocus == 3) {
+          RenderLock lock;
+          X4ProRuntime::cycleVocabDailyNewLimit();
+          loadZenixVocab();
+          char tb[48];
+          snprintf(tb, sizeof(tb), "Giới hạn từ mới: %u từ/ngày", static_cast<unsigned>(X4ProRuntime::vocabDailyNewLimit()));
+          gZenixToast = tb;
+          gZenixToastUntilMs = millis() + 2500;
+          requestUpdate();
+          return true;
+        }
         if (gZenixVocabFocus < 5) return handleZenixTouch(w / 2, gZenixVocabBtnY[gZenixVocabFocus] + 24);
         return handleZenixTouch((gZenixVocabFocus - 5) * (w / 4) + w / 8, h - 30);
       }
