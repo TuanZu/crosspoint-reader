@@ -1757,4 +1757,191 @@ inline int estimateMinutesLeft(const std::string& path, int pct) {
   return left;
 }
 
+
+// ---------------------------------------------------------------------------
+// Classic Quote Library (100 curated quotes) & Sleep Quote Source Mode
+// ---------------------------------------------------------------------------
+inline constexpr char QUOTE_MODE_PATH[] = "/.crosspoint/quote_mode.txt";
+inline constexpr char QUOTE_LAST_PATH[] = "/.crosspoint/quote_last.txt";
+
+// 0 = Danh ngôn, 1 = Ghi chú sách, 2 = Cả hai (default)
+inline int8_t& quoteSourceModeCache() {
+  static int8_t sMode = -1;
+  return sMode;
+}
+
+inline uint8_t loadQuoteSourceMode() {
+  int8_t& sMode = quoteSourceModeCache();
+  if (sMode >= 0) return static_cast<uint8_t>(sMode);
+  const std::string data = readSmallFileText(QUOTE_MODE_PATH, 16);
+  if (!data.empty()) {
+    const int v = atoi(data.c_str());
+    if (v >= 0 && v <= 2) {
+      sMode = static_cast<int8_t>(v);
+      return static_cast<uint8_t>(sMode);
+    }
+  }
+  sMode = 2;
+  return 2;
+}
+
+inline uint8_t cycleQuoteSourceMode() {
+  const uint8_t next = static_cast<uint8_t>((loadQuoteSourceMode() + 1) % 3);
+  quoteSourceModeCache() = static_cast<int8_t>(next);
+  char buf[8];
+  snprintf(buf, sizeof(buf), "%u\n", static_cast<unsigned>(next));
+  writeSmallFileText(QUOTE_MODE_PATH, buf);
+  return next;
+}
+
+inline const char* quoteSourceModeLabel(uint8_t mode) {
+  switch (mode) {
+    case 0: return "Danh ngôn";
+    case 1: return "Ghi chú sách";
+    default: return "Cả hai";
+  }
+}
+
+struct ClassicQuoteEntry {
+  const char* text;
+  const char* author;
+};
+
+inline constexpr ClassicQuoteEntry kClassicQuotes[100] = {
+    {"Hãy sống như thể bạn sẽ chết vào ngày mai. Hãy học như thể bạn sẽ sống mãi mãi.", "Mahatma Gandhi"},
+    {"Hạnh phúc phụ thuộc vào chính chúng ta.", "Aristotle"},
+    {"Cuộc đời không được suy ngẫm thì không đáng sống.", "Socrates"},
+    {"Người chinh phục chính mình mạnh hơn người thắng nghìn trận chiến.", "Đức Phật"},
+    {"Người ta chỉ nhìn rõ bằng trái tim. Điều cốt lõi thì mắt thường không thấy được.", "Hoàng Tử Bé — Saint-Exupéry"},
+    {"Điều duy nhất ta phải sợ chính là nỗi sợ hãi.", "Franklin D. Roosevelt"},
+    {"Không ai có thể khiến bạn cảm thấy thấp kém nếu không có sự đồng ý của bạn.", "Eleanor Roosevelt"},
+    {"Giữa mùa đông lạnh giá, tôi nhận ra trong mình có một mùa hè bất diệt.", "Albert Camus"},
+    {"Người có một lý do để sống có thể chịu đựng hầu như mọi cách để sống.", "Đi Tìm Lẽ Sống — Viktor Frankl"},
+    {"Chúng ta là những gì chúng ta lặp đi lặp lại. Sự xuất sắc không phải hành động mà là thói quen.", "Aristotle"},
+    {"Tâm trí bạn trở thành điều bạn thường xuyên nghĩ đến.", "Suy Tưởng — Marcus Aurelius"},
+    {"Hạnh phúc của đời người phụ thuộc vào chất lượng những suy nghĩ của bạn.", "Suy Tưởng — Marcus Aurelius"},
+    {"Đừng mất thời gian tranh cãi xem người tốt phải như thế nào. Hãy trở thành người tốt.", "Suy Tưởng — Marcus Aurelius"},
+    {"Chướng ngại trên đường chính là con đường.", "Suy Tưởng — Marcus Aurelius"},
+    {"Chúng ta thường đau khổ trong tưởng tượng nhiều hơn trong thực tế.", "Seneca"},
+    {"Không phải chúng ta có ít thời gian, mà là chúng ta lãng phí quá nhiều.", "Seneca"},
+    {"May mắn là nơi sự chuẩn bị gặp gỡ cơ hội.", "Seneca"},
+    {"Không phải sự việc làm ta khổ sở, mà là cách ta nhìn nhận về sự việc ấy.", "Epictetus"},
+    {"Trước hết hãy tự nói với mình bạn muốn trở thành ai, rồi hãy làm những gì cần làm.", "Epictetus"},
+    {"Hành trình vạn dặm bắt đầu từ một bước chân.", "Đạo Đức Kinh — Lão Tử"},
+    {"Biết người là trí, biết mình là sáng.", "Đạo Đức Kinh — Lão Tử"},
+    {"Học mà không suy nghĩ thì uổng công, suy nghĩ mà không học thì nguy hiểm.", "Khổng Tử"},
+    {"Không quan trọng bạn đi chậm thế nào, miễn là đừng dừng lại.", "Khổng Tử"},
+    {"Đừng tìm lỗi lầm, hãy tìm giải pháp.", "Henry Ford"},
+    {"Trí tưởng tượng quan trọng hơn kiến thức.", "Albert Einstein"},
+    {"Cuộc sống giống như đi xe đạp. Để giữ thăng bằng, bạn phải tiếp tục di chuyển.", "Albert Einstein"},
+    {"Người chưa từng mắc sai lầm là người chưa từng thử điều gì mới.", "Albert Einstein"},
+    {"Thế giới là một cuốn sách, ai không đi du lịch chỉ đọc mỗi một trang.", "Thánh Augustine"},
+    {"Một căn phòng không có sách như một cơ thể không có linh hồn.", "Cicero"},
+    {"Đọc sách hay là trò chuyện với những bộ óc vĩ đại nhất của các thế kỷ trước.", "René Descartes"},
+    {"Tôi đọc sách để biết mình không hề đơn độc.", "C.S. Lewis"},
+    {"Mọi thứ đều có thể bị tước đoạt khỏi con người, trừ tự do cuối cùng: lựa chọn thái độ của mình.", "Đi Tìm Lẽ Sống — Viktor Frankl"},
+    {"Bạn không thể vượt qua đại dương nếu không dám rời mắt khỏi bờ biển.", "André Gide"},
+    {"Mỗi khi bạn làm một việc, hãy tự hỏi: mình có muốn làm việc này suốt phần đời còn lại không.", "Tự Sự — Leo Tolstoy"},
+    {"Ai cũng muốn thay đổi thế giới, nhưng không ai nghĩ đến việc thay đổi chính mình.", "Leo Tolstoy"},
+    {"Sống một đời tử tế là bài học lớn nhất của con người.", "Leo Tolstoy"},
+    {"Cái đẹp sẽ cứu rỗi thế giới.", "Chàng Ngốc — Fyodor Dostoevsky"},
+    {"Linh hồn được chữa lành khi ở bên trẻ thơ.", "Fyodor Dostoevsky"},
+    {"Hãy yêu sự sống hơn ý nghĩa của sự sống.", "Anh Em Nhà Karamazov — Dostoevsky"},
+    {"Con người có thể bị hủy diệt nhưng không thể bị đánh bại.", "Ông Già Và Biển Cả — Ernest Hemingway"},
+    {"Mọi cuốn sách hay đều giống nhau ở điểm nó chân thật hơn cả chuyện có thật.", "Ernest Hemingway"},
+    {"Thế giới làm gãy vụn mọi người, và sau đó nhiều người trở nên mạnh mẽ hơn ở chính chỗ bị gãy.", "Giã Từ Vũ Khí — Hemingway"},
+    {"Cách tốt nhất để đoán trước tương lai là tự tạo ra nó.", "Peter Drucker"},
+    {"Nếu bạn không thiết kế kế hoạch cuộc đời mình, rất có thể bạn sẽ rơi vào kế hoạch của người khác.", "Jim Rohn"},
+    {"Hãy là sự thay đổi mà bạn muốn thấy trên thế giới.", "Mahatma Gandhi"},
+    {"Kẻ yếu không bao giờ biết tha thứ. Tha thứ là phẩm chất của kẻ mạnh.", "Mahatma Gandhi"},
+    {"Thời gian của bạn có hạn, đừng lãng phí nó để sống cuộc đời của người khác.", "Steve Jobs"},
+    {"Hãy cứ khát khao, hãy cứ dại khờ.", "Steve Jobs"},
+    {"Sự giản dị là đỉnh cao của sự tinh tế.", "Leonardo da Vinci"},
+    {"Khi bạn thực sự khao khát điều gì, cả vũ trụ sẽ hợp lực giúp bạn đạt được điều đó.", "Nhà Giả Kim — Paulo Coelho"},
+    {"Chỉ có một điều khiến giấc mơ trở nên bất khả thi: nỗi sợ thất bại.", "Nhà Giả Kim — Paulo Coelho"},
+    {"Cuộc đời có thể là một cuộc phiêu lưu táo bạo, hoặc chẳng là gì cả.", "Helen Keller"},
+    {"Điều tốt đẹp nhất trên đời không thể nhìn thấy hay chạm vào, chỉ có thể cảm nhận bằng trái tim.", "Helen Keller"},
+    {"Mọi người sẽ quên bạn nói gì và làm gì, nhưng sẽ không bao giờ quên cảm giác bạn mang lại cho họ.", "Maya Angelou"},
+    {"Không có nỗi đau nào lớn hơn việc mang theo một câu chuyện chưa được kể trong lòng.", "Maya Angelou"},
+    {"Hãy hướng mặt về phía ánh nắng, bạn sẽ không thấy bóng tối.", "Walt Whitman"},
+    {"Thành công không phải đích đến cuối cùng, thất bại cũng chẳng chết người; lòng can đảm bước tiếp mới là điều đáng kể.", "Winston Churchill"},
+    {"Nếu bạn đang đi qua địa ngục, hãy cứ đi tiếp.", "Winston Churchill"},
+    {"Biết mình không biết gì là khởi đầu của trí tuệ.", "Socrates"},
+    {"Kiên nhẫn là đắng cay, nhưng trái ngọt của nó rất dịu.", "Aristotle"},
+    {"Hãy trở thành chính mình, vì mọi người khác đều đã có chủ rồi.", "Oscar Wilde"},
+    {"Kinh nghiệm chỉ là tên người ta đặt cho những sai lầm của mình.", "Oscar Wilde"},
+    {"Hãy đi con đường ít người qua, điều đó tạo nên mọi sự khác biệt.", "Robert Frost"},
+    {"Điều tồi tệ nhất mà tôi có thể nói về cuộc sống là nó vẫn tiếp diễn.", "Robert Frost"},
+    {"Một ngày nào đó bạn sẽ đủ lớn để bắt đầu đọc lại truyện cổ tích.", "C.S. Lewis"},
+    {"Không bao giờ là quá muộn để trở thành người mà bạn đáng lẽ có thể trở thành.", "George Eliot"},
+    {"Hy vọng là điều có cánh đậu trong tâm hồn, hát giai điệu không lời và chẳng bao giờ ngừng nghỉ.", "Emily Dickinson"},
+    {"Cho đến khi bạn biến vô thức thành ý thức, nó sẽ điều khiển cuộc đời bạn và bạn gọi đó là định mệnh.", "Carl Jung"},
+    {"Nhìn ra ngoài là mơ ngủ, nhìn vào trong là tỉnh thức.", "Carl Jung"},
+    {"Không phải kẻ mạnh nhất hay thông minh nhất sẽ tồn tại, mà là kẻ thích nghi tốt nhất với thay đổi.", "Charles Darwin"},
+    {"Tự do không đáng có nếu nó không bao gồm tự do được mắc sai lầm.", "Mahatma Gandhi"},
+    {"Đôi khi câu trả lời hay nhất là im lặng và mỉm cười.", "Khuyết danh"},
+    {"Hãy chậm lại. Không chỉ cảnh sắc vụt qua, mà cả ý nghĩa chuyến đi cũng bị bỏ lỡ.", "Eddie Cantor"},
+    {"Hạnh phúc là khi điều bạn nghĩ, điều bạn nói và điều bạn làm hòa làm một.", "Mahatma Gandhi"},
+    {"Bạn không vươn tới tầm cao của mục tiêu, bạn rơi xuống tầm thấp của hệ thống thói quen.", "Thói Quen Nguyên Tử — James Clear"},
+    {"Mỗi hành động bạn làm là một lá phiếu cho con người mà bạn muốn trở thành.", "Thói Quen Nguyên Tử — James Clear"},
+    {"Những thay đổi nhỏ 1% mỗi ngày sẽ tạo nên khác biệt phi thường theo thời gian.", "Thói Quen Nguyên Tử — James Clear"},
+    {"Những khoảnh khắc đẹp nhất đời người thường đến khi cơ thể hay tâm trí được đẩy đến giới hạn tự nguyện để làm điều khó khăn và đáng giá.", "Flow — Mihaly Csikszentmihalyi"},
+    {"Chất lượng trải nghiệm cuộc sống phụ thuộc vào nơi bạn đặt sự chú ý của mình.", "Flow — Mihaly Csikszentmihalyi"},
+    {"Cái cách bạn sống từng ngày chính là cách bạn sống cả cuộc đời.", "Annie Dillard"},
+    {"Mỗi buổi sáng chúng ta được sinh ra thêm một lần nữa. Điều ta làm hôm nay mới quan trọng nhất.", "Đức Phật"},
+    {"Hạnh phúc không phải là không có vấn đề, mà là khả năng đối diện với chúng.", "Steve Maraboli"},
+    {"Người biết đủ là người giàu có nhất.", "Đạo Đức Kinh — Lão Tử"},
+    {"Sự tĩnh lặng mang lại sức mạnh cho những người biết lắng nghe.", "Khuyết danh"},
+    {"Và khi mặt trời lặn, tôi hiểu rằng mỗi ngày đều đáng để sống trọn vẹn.", "Haruki Murakami"},
+    {"Nếu bạn chỉ đọc những cuốn sách ai cũng đọc, bạn chỉ có thể nghĩ những điều ai cũng nghĩ.", "Rừng Na Uy — Haruki Murakami"},
+    {"Nỗi đau là điều không thể tránh khỏi, nhưng đau khổ là một lựa chọn.", "Tôi Nói Gì Khi Nói Về Chạy Bộ — Murakami"},
+    {"Kẻ lữ hành thông thái biết mang hành lý thật nhẹ.", "Câu Chuyện Dòng Sông — Hermann Hesse"},
+    {"Một người biết chờ đợi, biết suy tư và biết nhịn đói sẽ tìm thấy bình yên.", "Câu Chuyện Dòng Sông — Hermann Hesse"},
+    {"Sự giàu có thực sự là không bị lệ thuộc vào vật chất.", "Henry David Thoreau"},
+    {"Tôi vào rừng vì muốn sống có chủ đích, chỉ đối diện với những điều cốt lõi của cuộc sống.", "Walden — Henry David Thoreau"},
+    {"Bạn không thể tắm hai lần trên cùng một dòng sông.", "Heraclitus"},
+    {"Sự thật sẽ giải phóng bạn, nhưng trước hết nó sẽ khiến bạn khó chịu.", "Gloria Steinem"},
+    {"Đời người ngắn ngủi, hãy trân trọng những người khiến bạn mỉm cười chân thành.", "Khuyết danh"},
+    {"Thiện căn ở tại lòng ta, chữ tâm kia mới bằng ba chữ tài.", "Truyện Kiều — Nguyễn Du"},
+    {"Khi ta thay đổi cách nhìn thế giới, thế giới ta nhìn cũng sẽ thay đổi.", "Wayne Dyer"},
+    {"Yêu thương không phải nhìn nhau, mà là cùng nhau nhìn về một hướng.", "Cõi Người Ta — Saint-Exupéry"},
+    {"Mọi thứ bạn từng mơ ước đều nằm ở phía bên kia của nỗi sợ.", "George Addair"},
+    {"Lòng biết ơn biến những gì ta đang có thành đủ đầy.", "Melody Beattie"},
+    {"Sống chậm lại, nghĩ sâu hơn, yêu thương nhiều hơn.", "Khuyết danh"}
+};
+
+inline bool loadRandomClassicQuote(std::string& quoteOut, std::string& bookOut) {
+  constexpr uint32_t kCount = 100;
+  int lastIdx = -1;
+  const std::string lastStr = readSmallFileText(QUOTE_LAST_PATH, 16);
+  if (!lastStr.empty()) lastIdx = atoi(lastStr.c_str());
+
+  const uint32_t seed = static_cast<uint32_t>(millis()) ^ static_cast<uint32_t>(wallClockNow()) ^
+                        (static_cast<uint32_t>(lastIdx + 7) * 2654435761u);
+  uint32_t idx = seed % kCount;
+  if (static_cast<int>(idx) == lastIdx) idx = (idx + 1 + ((seed >> 8) % 13)) % kCount;
+
+  char buf[16];
+  snprintf(buf, sizeof(buf), "%lu\n", static_cast<unsigned long>(idx));
+  writeSmallFileText(QUOTE_LAST_PATH, buf);
+
+  quoteOut = kClassicQuotes[idx].text;
+  bookOut = kClassicQuotes[idx].author;
+  return true;
+}
+
+inline bool loadSleepQuote(std::string& quoteOut, std::string& bookOut) {
+  const uint8_t mode = loadQuoteSourceMode();
+  if (mode == 0) return loadRandomClassicQuote(quoteOut, bookOut);
+  if (mode == 1) {
+    if (loadRandomHighlightQuote(quoteOut, bookOut)) return true;
+    return loadRandomClassicQuote(quoteOut, bookOut);
+  }
+  // Mode 2: alternate / pick randomly between Classic and Personal Notes
+  const uint32_t coin = (static_cast<uint32_t>(millis()) ^ static_cast<uint32_t>(wallClockNow())) & 1u;
+  if (coin == 0 && loadRandomHighlightQuote(quoteOut, bookOut)) return true;
+  if (loadRandomClassicQuote(quoteOut, bookOut)) return true;
+  return loadRandomHighlightQuote(quoteOut, bookOut);
+}
+
 }  // namespace X4ProRuntime

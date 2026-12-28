@@ -1996,34 +1996,34 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
   X4ProRuntime::getVocabSrsSummary(vCount, vDue, vLearned);
   const bool hasVocab = vCount > 0;
   // Today's reading time is the headline figure; goal, streak and due words sit to its right.
-  renderer.drawText(UI_12_FONT_ID, M, y + 12, "Hôm nay đã đọc", true);
+  renderer.drawText(UI_10_FONT_ID, M, y + 10, "Hôm nay đã đọc", true);
   char readVal[16];
   snprintf(readVal, sizeof(readVal), "%lu", static_cast<unsigned long>(st.todayMinutes));
-  const int numEnd = drawZenixHalfNumber(renderer, M, y + 52, readVal);
-  renderer.drawText(UI_12_FONT_ID, numEnd + 8, y + 70, "phút", true);
+  const int numEnd = drawZenixHalfNumber(renderer, M, y + 38, readVal);
+  renderer.drawText(UI_10_FONT_ID, numEnd + 8, y + 56, "phút", true);
   auto rightText = [&](const int ty, const char* text) {
-    renderer.drawText(UI_10_FONT_ID, w - M - renderer.getTextWidth(UI_10_FONT_ID, text), ty, text, true);
+    renderer.drawText(SMALL_FONT_ID, w - M - renderer.getTextWidth(SMALL_FONT_ID, text), ty, text, true);
   };
   char side[48];
   snprintf(side, sizeof(side), "Mục tiêu %lu phút", static_cast<unsigned long>(st.dailyGoalMinutes));
-  rightText(y + 14, side);
+  rightText(y + 12, side);
   if (st.streakDays > 0) {
     snprintf(side, sizeof(side), "Chuỗi %lu ngày", static_cast<unsigned long>(st.streakDays));
-    rightText(y + 45, side);
+    rightText(y + 34, side);
   }
   if (hasVocab) {
     snprintf(side, sizeof(side), "Cần ôn %lu từ", static_cast<unsigned long>(vDue));
-    rightText(y + 76, side);
+    rightText(y + 56, side);
   }
   const uint32_t goalPct =
       st.dailyGoalMinutes > 0 ? std::min<uint32_t>(100, st.todayMinutes * 100 / st.dailyGoalMinutes) : 0;
-  renderer.drawRect(M, y + 110, cw, 10, true);
-  renderer.fillRect(M, y + 110, cw * static_cast<int>(goalPct) / 100, 10, true);
-  y += 132;
+  renderer.drawRect(M, y + 84, cw, 8, true);
+  renderer.fillRect(M, y + 84, cw * static_cast<int>(goalPct) / 100, 8, true);
+  y += 102;
 
-  // Highlight quote: at most 5 lines, source on its own line.
+  // Sleep quote (Classic 100 quotes / Personal highlights / Both, per Thêm menu option).
   std::string quote, source;
-  if (X4ProRuntime::loadRandomHighlightQuote(quote, source)) {
+  if (X4ProRuntime::loadSleepQuote(quote, source)) {
     auto isTrim = [](const char c) { return c == '"' || c == '\'' || c == ' '; };
     while (!quote.empty() && isTrim(quote.front())) quote.erase(quote.begin());
     while (!quote.empty() && isTrim(quote.back())) quote.pop_back();
