@@ -1895,7 +1895,7 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
     snprintf(dmLabel, sizeof(dmLabel), "%02d/%02d", t.tm_mday, t.tm_mon + 1);
   }
   // The screen is not redrawn while asleep, so say when the date is from.
-  const std::string header = X4ProRuntime::isRtcValid(nowSec) ? std::string("Ngủ từ ") + dayLabel : dayLabel;
+  const std::string header = dayLabel;
   renderer.drawCenteredText(UI_12_FONT_ID, 30, header.c_str(), true, EpdFontFamily::BOLD);
   drawZenixHugeDate(renderer, 80, dmLabel);
   int y = 200;
@@ -1907,7 +1907,8 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
   if (hasWx) {
     drawSleepWeatherIcon(renderer, M, y + 18, wx.code);
     const int tx = M + 60;
-    const std::string now = renderer.truncatedText(UI_10_FONT_ID, (std::string(wx.temp) + "  " + wx.desc + (wx.city[0] ? std::string(" · ") + wx.city : "")).c_str(),
+    const std::string wxLine = (wx.city[0] ? std::string(wx.city) + " · " : std::string()) + wx.temp + " " + wx.desc;
+    const std::string now = renderer.truncatedText(UI_10_FONT_ID, wxLine.c_str(),
                                                    w - M - tx, EpdFontFamily::BOLD);
     renderer.drawText(UI_10_FONT_ID, tx, y + 10, now.c_str(), true, EpdFontFamily::BOLD);
     const std::string place = wx.hiLo;  // the city sits on the line above
@@ -1931,7 +1932,53 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
     drawSleepWrappedLines(renderer, UI_12_FONT_ID, tx, ty, tw, cur.title, 2, EpdFontFamily::BOLD);
     if (!cur.author.empty()) {
       const std::string author = renderer.truncatedText(UI_10_FONT_ID, cur.author.c_str(), tw);
-      renderer.drawText(UI_10_FONT_ID, tx, ty + 4, author.c_str(), true);
+      ty = std::max(top, ty - 2);
+      renderer.drawText(UI_10_FONT_ID, tx, ty, author.c_str(), true);
+      ty += renderer.getLineHeight(UI_10_FONT_ID) + 2;
+    }
+    // Load first cached genre tag for current book from /.crosspoint/genres.tsv
+    std::string curGenre;
+    {
+      HalFile gf;
+      if (Storage.openFileForRead("SLP", "/.crosspoint/genres.tsv", gf)) {
+        std::string line;
+        char chunk[256];
+        const std::string prefix = cur.path + "\t";
+        while (gf.available() && curGenre.empty()) {
+          const int n = gf.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
+          if (n <= 0) break;
+          for (int i = 0; i < n; ++i) {
+            const char ch = chunk[i];
+            if (ch == '\r') continue;
+            if (ch == '\n') {
+              if (line.rfind(prefix, 0) == 0) {
+                std::string tags = line.substr(prefix.size());
+                const size_t sep = tags.find('|');
+                curGenre = (sep == std::string::npos) ? tags : tags.substr(0, sep);
+                break;
+              }
+              line.clear();
+            } else if (line.size() < 512) {
+              line.push_back(ch);
+            }
+          }
+        }
+        if (curGenre.empty() && line.rfind(prefix, 0) == 0) {
+          std::string tags = line.substr(prefix.size());
+          const size_t sep = tags.find('|');
+          curGenre = (sep == std::string::npos) ? tags : tags.substr(0, sep);
+        }
+        gf.close();
+      }
+    }
+    const int lhSm = renderer.getLineHeight(SMALL_FONT_ID);
+    const int gH = lhSm + 4;
+    if (!curGenre.empty() && ty + gH <= top + covH - 40) {
+      const std::string gShort = renderer.truncatedText(SMALL_FONT_ID, curGenre.c_str(), tw - 14);
+      const int gW = std::min(tw, renderer.getTextWidth(SMALL_FONT_ID, gShort.c_str()) + 14);
+      renderer.drawRoundedRect(tx, ty, gW, gH, 1, 7, true);
+      const int gTextW = renderer.getTextWidth(SMALL_FONT_ID, gShort.c_str());
+      renderer.drawText(SMALL_FONT_ID, tx + std::max(0, (gW - gTextW) / 2), ty + (gH - lhSm) / 2, gShort.c_str(), true);
     }
     const int pct = std::clamp(loadBookProgress(cur.path), 0, 100);  // read now: Home may not have run since reading
     char pctStr[24];
@@ -1982,8 +2029,11 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
     while (!quote.empty() && isTrim(quote.back())) quote.pop_back();
     renderer.drawLine(M, y, w - M, y, true);
     int qy = y + 20;
-    // With weather shown there is room for fewer lines.
-    drawSleepWrappedLines(renderer, UI_10_FONT_ID, M, qy, cw, "“" + quote + "”", hasWx ? 3 : 4,
+    // Show up to 4 lines when vertical space allows above the source line and unlock hint.
+    const int availQuoteH = (h - 34) - 34 - qy;
+    const int lhQuote = renderer.getLineHeight(UI_10_FONT_ID);
+    const int maxQuoteLines = std::max(hasWx ? 3 : 4, std::min(5, lhQuote > 0 ? availQuoteH / lhQuote : 4));
+    drawSleepWrappedLines(renderer, UI_10_FONT_ID, M, qy, cw, "“" + quote + "”", maxQuoteLines,
                           EpdFontFamily::REGULAR);
     // Too long for one line: drop the "(author)" part before truncating the title.
     const size_t paren = source.rfind(" (");

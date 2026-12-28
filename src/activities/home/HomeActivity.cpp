@@ -2989,15 +2989,17 @@ void HomeActivity::renderZenixBackup() {
   renderer.drawLine(0, 52, w, 52, true);
 
   const int lh12 = zenixLineH(renderer, UI_12_FONT_ID);
-  renderer.drawRoundedRect(20, 82, w - 40, 178, 2, 12, true);
-  int y = 102;
-  renderer.drawText(UI_12_FONT_ID, 36, y, "Sao lưu 1 file gọn trên thẻ nhớ", true, EpdFontFamily::BOLD);
-  y += zenixLineH(renderer, UI_12_FONT_ID) + 10;
-  renderer.drawText(UI_12_FONT_ID, 36, y, "Gồm: thống kê đọc, yêu thích, sách xong,", true);
-  y += lh12 + 4;
-  renderer.drawText(UI_12_FONT_ID, 36, y, "tiến độ ôn từ, vạch dẫn dòng, đèn vàng.", true);
+  const int cardX = 20, cardY = 82, cardW = w - 40, cardH = 186;
+  const int textX = cardX + 16, textW = cardW - 32;
+  renderer.drawRoundedRect(cardX, cardY, cardW, cardH, 2, 12, true);
+  int y = cardY + 18;
+  renderer.drawText(UI_12_FONT_ID, textX, y, "Sao lưu 1 file gọn trên thẻ nhớ", true, EpdFontFamily::BOLD);
   y += lh12 + 8;
-  renderer.drawText(UI_10_FONT_ID, 36, y, "Không lưu mật khẩu Wi-Fi.", true);
+  drawZenixWrappedLines(renderer, UI_10_FONT_ID, textX, y, textW,
+                        "Gồm: thống kê đọc, yêu thích, sách xong, tiến độ ôn từ, vạch dẫn dòng, đèn vàng.",
+                        3, EpdFontFamily::REGULAR);
+  y += 8;
+  renderer.drawText(SMALL_FONT_ID, textX, y, "Không lưu mật khẩu Wi-Fi.", true);
 
   renderer.fillRoundedRect(32, 300, w - 64, 60, 12, Color::Black);
   drawZenixPillText(renderer, UI_12_FONT_ID, 32, 300, w - 64, 60, "Sao lưu ngay", false, EpdFontFamily::BOLD);
