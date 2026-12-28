@@ -11,6 +11,7 @@
 #include <cstring>
 #include <ctime>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -61,6 +62,7 @@ struct RuntimeState {
   bool pomoInBreak = false;
   int32_t pomoRemainSec = 0;
   uint32_t pomoLastTickMs = 0;
+  bool pomoLoaded = false;  // restored from the card after a reboot / deep sleep
 
   // Reading stats + 180s idle guard
   bool statsLoaded = false;
@@ -274,15 +276,16 @@ inline void rollDayIfNeeded(uint32_t today) {
   uint32_t curYm = 0;
   uint16_t curY = 0;
   currentYearMonth(curYm, curY);
+  // Counters reset only when time moves forward: a wrong or rewound clock must not wipe them.
   if (curYm != 0 && s.lastYearMonth != curYm) {
-    if (s.lastYearMonth != 0) {
+    if (s.lastYearMonth != 0 && curYm > s.lastYearMonth) {
       s.monthMinutes = 0;
       s.monthBooks = 0;
     }
     s.lastYearMonth = curYm;
   }
   if (curY != 0 && s.lastYear != curY) {
-    if (s.lastYear != 0) {
+    if (s.lastYear != 0 && curY > s.lastYear) {
       s.yearMinutes = 0;
       s.yearBooks = 0;
     }
@@ -290,14 +293,16 @@ inline void rollDayIfNeeded(uint32_t today) {
   }
 
   if (today == 0 || s.lastEpochDay == today) return;
+  if (s.lastEpochDay > 0 && today < s.lastEpochDay) {  // clock moved back
+    s.lastEpochDay = today;
+    return;
+  }
   if (s.lastEpochDay > 0 && today > s.lastEpochDay) {
     const uint32_t gap = today - s.lastEpochDay;
-    if (gap == 1 && s.todayMinutes >= s.dailyGoalMinutes) {
-      ++s.streakDays;
-    } else if (gap > 1 || s.todayMinutes < s.dailyGoalMinutes) {
-      s.streakDays = 0;
-    }
+    // Count the last reading day first, then break the streak if days were skipped.
+    s.streakDays = s.todayMinutes >= s.dailyGoalMinutes ? s.streakDays + 1 : 0;
     if (s.streakDays > s.bestStreak) s.bestStreak = s.streakDays;
+    if (gap > 1) s.streakDays = 0;
     for (uint32_t step = 0; step < std::min<uint32_t>(gap, 7); ++step) {
       for (int i = 0; i < 6; ++i) {
         s.weekMinutes[i] = s.weekMinutes[i + 1];
@@ -310,6 +315,28 @@ inline void rollDayIfNeeded(uint32_t today) {
   s.lastEpochDay = today;
   s.todayMinutes = 0;
   s.todayPages = 0;
+}
+
+// Power-loss safe file writes: write .tmp, keep the old file as .bak, then rename.
+inline void recoverFromBak(const char* path) {
+  if (Storage.exists(path)) return;
+  const std::string bak = std::string(path) + ".bak";
+  if (Storage.exists(bak.c_str())) Storage.rename(bak.c_str(), path);
+}
+
+inline bool writeFileAtomic(const char* path, const uint8_t* data, size_t size) {
+  const std::string tmp = std::string(path) + ".tmp";
+  const std::string bak = std::string(path) + ".bak";
+  HalFile f;
+  if (!Storage.openFileForWrite("X4P", tmp.c_str(), f)) return false;
+  const size_t written = size > 0 ? f.write(data, size) : 0;
+  f.close();
+  if (written != size) return false;  // keep the old file
+  if (Storage.exists(path)) {
+    if (Storage.exists(bak.c_str())) Storage.remove(bak.c_str());
+    if (!Storage.rename(path, bak.c_str())) return false;
+  }
+  return Storage.rename(tmp.c_str(), path);
 }
 
 inline void saveStatsAtomic() {
@@ -351,16 +378,20 @@ inline void loadStats() {
   if (s.statsLoaded) return;
   s.statsLoaded = true;
 
-  HalFile f;
-  if (!Storage.openFileForRead("X4P", STATS_PATH, f) && !Storage.openFileForRead("X4P", STATS_BAK_PATH, f)) {
+  char buf[448];
+  const auto readValid = [&buf](const char* path) -> bool {
+    HalFile f;
+    if (!Storage.openFileForRead("X4P", path, f)) return false;
+    const int got = f.read(reinterpret_cast<uint8_t*>(buf), sizeof(buf) - 1);
+    f.close();
+    if (got <= 0) return false;
+    buf[got] = '\0';
+    return buf[0] == '{' && strchr(buf, '}') != nullptr;
+  };
+  if (!readValid(STATS_PATH) && !readValid(STATS_BAK_PATH)) {
     s.lastEpochDay = currentEpochDay();
     return;
   }
-  char buf[448];
-  const int got = f.read(reinterpret_cast<uint8_t*>(buf), sizeof(buf) - 1);
-  f.close();
-  if (got <= 0) return;
-  buf[got] = '\0';
 
   unsigned long d = 0, m = 0, p = 0, g = 30, st = 0, bs = 0;
   unsigned long w[7] = {0};
@@ -404,9 +435,35 @@ inline void loadStats() {
   }
   uint32_t wsum = 0;
   for (int i = 0; i < 7; ++i) wsum += s.weekMinutes[i];
-  if (s.monthMinutes < wsum) s.monthMinutes = wsum;
-  if (s.yearMinutes < s.monthMinutes) s.yearMinutes = s.monthMinutes;
+  // Only for old files without month/year fields: the 7-day sum can span two months.
+  if (!strstr(buf, "\"mm\":") && s.monthMinutes < wsum) s.monthMinutes = wsum;
+  if (!strstr(buf, "\"ym\":") && s.yearMinutes < s.monthMinutes) s.yearMinutes = s.monthMinutes;
   rollDayIfNeeded(currentEpochDay());
+}
+
+// Daily reading goal in minutes. step +1 / -1 walks the list and wraps around.
+inline uint32_t stepDailyGoal(int step) {
+  static constexpr uint32_t GOALS[] = {10, 15, 20, 30, 45, 60, 90, 120};
+  constexpr int N = sizeof(GOALS) / sizeof(GOALS[0]);
+  loadStats();
+  rollDayIfNeeded(currentEpochDay());
+  auto& s = state();
+  int i = 0;
+  while (i < N - 1 && GOALS[i] < s.dailyGoalMinutes) ++i;
+  i = (i + (step >= 0 ? 1 : N - 1)) % N;
+  s.dailyGoalMinutes = GOALS[i];
+  saveStatsAtomic();
+  return s.dailyGoalMinutes;
+}
+
+inline void savePomodoro();
+
+// Writes unsaved reading time to the card; deep sleep loses RAM.
+inline void flushStats() {
+  savePomodoro();
+  if (!state().statsLoaded) return;  // nothing in RAM to save
+  rollDayIfNeeded(currentEpochDay());
+  saveStatsAtomic();
 }
 
 inline void recordPageActivity(uint32_t nowMs) {
@@ -438,7 +495,53 @@ inline void recordPageActivity(uint32_t nowMs) {
 // ---------------------------------------------------------------------------
 // Pomodoro Focus Timer (Off / 15 / 25 / 45 min, 5 min break)
 // ---------------------------------------------------------------------------
+inline constexpr char POMODORO_PATH[] = "/.crosspoint/pomodoro.txt";
+// A session left asleep longer than this is over, not still running.
+inline constexpr uint32_t POMODORO_STALE_SEC = 2 * 3600;
+
+inline void advancePomodoro(uint32_t elapsedSec);
+// Defined further down with the other small-file helpers.
+inline std::string readSmallFileText(const char* path, size_t maxBytes);
+inline void writeSmallFileText(const char* path, const std::string& content);
+
+// Saves "minutes,inBreak,remainingSec,savedAtUtc".
+inline void writePomodoro() {
+  const auto& s = state();
+  if (!s.pomoLoaded) return;  // never overwrite a saved session we have not read
+  const time_t now = wallClockNow();
+  char buf[64];
+  snprintf(buf, sizeof(buf), "%u,%u,%ld,%lu\n", static_cast<unsigned>(s.pomoRunning ? s.pomoMinutes : 0),
+           static_cast<unsigned>(s.pomoInBreak ? 1 : 0), static_cast<long>(s.pomoRemainSec),
+           static_cast<unsigned long>(isRtcValid(now) ? now : 0));
+  writeSmallFileText(POMODORO_PATH, buf);
+}
+
+inline void loadPomodoro(uint32_t nowMs) {
+  auto& s = state();
+  if (s.pomoLoaded) return;
+  s.pomoLoaded = true;
+  const std::string data = readSmallFileText(POMODORO_PATH, 64);
+  unsigned minutes = 0, inBreak = 0;
+  long remain = 0;
+  unsigned long savedAt = 0;
+  if (sscanf(data.c_str(), "%u,%u,%ld,%lu", &minutes, &inBreak, &remain, &savedAt) != 4) return;
+  if (minutes != 15 && minutes != 25 && minutes != 45) return;
+  if (remain <= 0 || remain > static_cast<long>(minutes) * 60) return;
+  const time_t now = wallClockNow();
+  // Without a trustworthy clock the time spent asleep is unknown.
+  if (savedAt == 0 || !isRtcValid(now) || now < static_cast<time_t>(savedAt)) return;
+  const uint32_t away = static_cast<uint32_t>(now - static_cast<time_t>(savedAt));
+  if (away > POMODORO_STALE_SEC) return;
+  s.pomoMinutes = static_cast<uint8_t>(minutes);
+  s.pomoInBreak = inBreak != 0;
+  s.pomoRemainSec = static_cast<int32_t>(remain);
+  s.pomoRunning = true;
+  s.pomoLastTickMs = nowMs;
+  advancePomodoro(away);
+}
+
 inline void cyclePomodoro(uint32_t nowMs) {
+  loadPomodoro(nowMs);
   auto& s = state();
   if (s.pomoMinutes == 0) {
     s.pomoMinutes = 15;
@@ -460,6 +563,7 @@ inline void cyclePomodoro(uint32_t nowMs) {
     s.pomoRemainSec = static_cast<int32_t>(s.pomoMinutes) * 60;
     s.pomoLastTickMs = nowMs;
   }
+  writePomodoro();
 }
 
 inline uint8_t& pomodoroNotice() {
@@ -468,6 +572,7 @@ inline uint8_t& pomodoroNotice() {
 }
 
 inline void tickPomodoro(uint32_t nowMs) {
+  loadPomodoro(nowMs);
   auto& s = state();
   if (!s.pomoRunning || s.pomoMinutes == 0) return;
   if (s.pomoLastTickMs == 0 || nowMs <= s.pomoLastTickMs) {
@@ -477,6 +582,13 @@ inline void tickPomodoro(uint32_t nowMs) {
   const uint32_t elapsedSec = (nowMs - s.pomoLastTickMs) / 1000UL;
   if (elapsedSec == 0) return;
   s.pomoLastTickMs += elapsedSec * 1000UL;
+  const bool wasBreak = s.pomoInBreak;
+  advancePomodoro(elapsedSec);
+  if (wasBreak != s.pomoInBreak) writePomodoro();
+}
+
+inline void advancePomodoro(uint32_t elapsedSec) {
+  auto& s = state();
 
   // Carry the overshoot across phases (O(1) even after very long sleep).
   const int32_t focusSec = static_cast<int32_t>(s.pomoMinutes) * 60;
@@ -500,7 +612,15 @@ inline void tickPomodoro(uint32_t nowMs) {
   }
 }
 
+// Called right before sleep: bring the countdown up to date, then store it.
+inline void savePomodoro() {
+  if (!state().pomoLoaded) return;
+  tickPomodoro(millis());
+  writePomodoro();
+}
+
 inline std::string pomodoroValueLabel() {
+  loadPomodoro(millis());
   const auto& s = state();
   if (s.pomoMinutes == 0) return "Tắt";
   char buf[24];
@@ -545,7 +665,11 @@ inline std::string shortDictLabel() {
   std::string s(SETTINGS.dictionaryName);
   const size_t slash = s.rfind('/');
   if (slash != std::string::npos && slash + 1 < s.size()) s = s.substr(slash + 1);
-  if (s.size() > 12) s = s.substr(0, 12);
+  if (s.size() > 12) {
+    size_t cut = 12;
+    while (cut > 0 && (static_cast<unsigned char>(s[cut]) & 0xC0) == 0x80) --cut;
+    s.resize(cut);
+  }
   return s;
 }
 
@@ -571,6 +695,7 @@ inline SrsState sm2Update(SrsState st, int quality) {
       const float mult = (quality >= 5) ? (st.ease * 1.3f) : ((quality == 4) ? st.ease : 1.2f);
       st.intervalDays = std::max(st.intervalDays + 1, static_cast<int>(st.intervalDays * mult + 0.5f));
     }
+    st.intervalDays = std::min(st.intervalDays, 3650);  // unbounded growth overflows int
     ++st.reps;
   }
   const float q = static_cast<float>(quality);
@@ -600,13 +725,14 @@ struct CachedWeather {
 inline constexpr uint32_t WEATHER_MAX_AGE_SEC = 6 * 3600;
 
 struct WeatherLocationCfg {
-  char city[48] = "Ho Chi Minh City";
-  char lat[16] = "10.8231";
-  char lon[16] = "106.6297";
+  char city[48] = "Dĩ An";
+  char lat[16] = "10.9068";
+  char lon[16] = "106.7694";
   bool hasSaved = false;
 };
 
 inline std::string readSmallFileText(const char* path, size_t maxBytes = 16384) {
+  recoverFromBak(path);
   HalFile f;
   if (!Storage.openFileForRead("X4P", path, f)) return "";
   std::string out;
@@ -623,10 +749,7 @@ inline std::string readSmallFileText(const char* path, size_t maxBytes = 16384) 
 }
 
 inline void writeSmallFileText(const char* path, const std::string& content) {
-  HalFile f;
-  if (!Storage.openFileForWrite("X4P", path, f)) return;
-  if (!content.empty()) f.write(reinterpret_cast<const uint8_t*>(content.data()), content.size());
-  f.close();
+  writeFileAtomic(path, reinterpret_cast<const uint8_t*>(content.data()), content.size());
 }
 
 inline bool loadWeatherLocationCfg(WeatherLocationCfg& out) {
@@ -646,7 +769,7 @@ inline bool loadWeatherLocationCfg(WeatherLocationCfg& out) {
     strncpy(dst, src.c_str(), n - 1);
     dst[n - 1] = '\0';
   };
-  cp(out.city, sizeof(out.city), lines[0].empty() ? "Ho Chi Minh City" : lines[0]);
+  cp(out.city, sizeof(out.city), lines[0].empty() ? "Dĩ An" : lines[0]);
   cp(out.lat, sizeof(out.lat), lines[1]);
   cp(out.lon, sizeof(out.lon), lines[2]);
   out.hasSaved = true;
@@ -844,11 +967,12 @@ inline void loadFavorites() {
   auto& favs = favoritesList();
   favs.clear();
   HalFile f;
+  recoverFromBak(FAVORITES_PATH);
   if (!Storage.openFileForRead("X4P", FAVORITES_PATH, f)) return;
   std::string data;
   char chunk[256];
   size_t total = 0;
-  while (total < 8192) {
+  while (total < 65536) {
     const int n = f.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
     if (n <= 0) break;
     data.append(chunk, static_cast<size_t>(n));
@@ -867,15 +991,13 @@ inline void loadFavorites() {
 }
 
 inline void saveFavorites() {
-  HalFile f;
-  if (!Storage.openFileForWrite("X4P", FAVORITES_PATH, f)) return;
+  std::string out;
   for (const auto& p : favoritesList()) {
     if (p.empty()) continue;
-    f.write(reinterpret_cast<const uint8_t*>(p.data()), p.size());
-    const uint8_t nl = '\n';
-    f.write(&nl, 1);
+    out += p;
+    out += '\n';
   }
-  f.close();
+  writeSmallFileText(FAVORITES_PATH, out);
 }
 
 inline bool isFavoriteBook(const std::string& path) {
@@ -918,6 +1040,12 @@ inline std::vector<VocabSrsEntry>& vocabSrsList() {
   return entries;
 }
 
+// word -> position in vocabSrsList(): big decks looked up every word with a linear scan.
+inline std::unordered_map<std::string, size_t>& vocabSrsIndex() {
+  static std::unordered_map<std::string, size_t> idx;
+  return idx;
+}
+
 inline bool& vocabSrsLoadedFlag() {
   static bool loaded = false;
   return loaded;
@@ -928,7 +1056,9 @@ inline void loadVocabSrs() {
   vocabSrsLoadedFlag() = true;
   auto& entries = vocabSrsList();
   entries.clear();
+  vocabSrsIndex().clear();
   HalFile f;
+  recoverFromBak(VOCAB_SRS_PATH);
   if (!Storage.openFileForRead("X4P", VOCAB_SRS_PATH, f)) return;
   std::string data;
   char chunk[512];
@@ -954,23 +1084,25 @@ inline void loadVocabSrs() {
     unsigned long due = 0;
     if (sscanf(line.c_str() + t1 + 1, "%d\t%d\t%d\t%lu", &e.reps, &e.intervalDays, &e.easeX100, &due) >= 3) {
       e.dueDay = static_cast<uint32_t>(due);
+      vocabSrsIndex().emplace(e.word, entries.size());  // first entry wins
       entries.push_back(e);
     }
   }
 }
 
 inline void saveVocabSrs() {
-  HalFile f;
-  if (!Storage.openFileForWrite("X4P", VOCAB_SRS_PATH, f)) return;
+  std::string out;
+  out.reserve(vocabSrsList().size() * 32);
   char tail[64];
   for (const auto& e : vocabSrsList()) {
     if (e.word.empty()) continue;
-    f.write(reinterpret_cast<const uint8_t*>(e.word.data()), e.word.size());
     const int n = snprintf(tail, sizeof(tail), "\t%d\t%d\t%d\t%lu\n", e.reps, e.intervalDays, e.easeX100,
                            static_cast<unsigned long>(e.dueDay));
-    if (n > 0) f.write(reinterpret_cast<const uint8_t*>(tail), static_cast<size_t>(n));
+    if (n <= 0) continue;
+    out += e.word;
+    out += tail;
   }
-  f.close();
+  writeSmallFileText(VOCAB_SRS_PATH, out);
 }
 
 inline void recordVocabReview(const std::string& word, int quality) {
@@ -978,15 +1110,12 @@ inline void recordVocabReview(const std::string& word, int quality) {
   loadVocabSrs();
   auto& entries = vocabSrsList();
   VocabSrsEntry* found = nullptr;
-  for (auto& e : entries) {
-    if (e.word == word) {
-      found = &e;
-      break;
-    }
-  }
+  const auto hit = vocabSrsIndex().find(word);
+  if (hit != vocabSrsIndex().end()) found = &entries[hit->second];
   if (!found) {
     VocabSrsEntry e;
     e.word = word;
+    vocabSrsIndex().emplace(word, entries.size());
     entries.push_back(e);
     found = &entries.back();
   }
@@ -1022,10 +1151,8 @@ inline void getVocabSrsSummary(uint32_t totalWords, uint32_t& dueOut, uint32_t& 
 
 inline const VocabSrsEntry* findVocabSrsEntry(const std::string& word) {
   loadVocabSrs();
-  for (const auto& e : vocabSrsList()) {
-    if (e.word == word) return &e;
-  }
-  return nullptr;
+  const auto hit = vocabSrsIndex().find(word);
+  return hit == vocabSrsIndex().end() ? nullptr : &vocabSrsList()[hit->second];
 }
 
 inline bool isVocabWordLearned(const std::string& word) {
@@ -1071,10 +1198,11 @@ inline bool isBookFinished(const std::string& path) {
     std::string& cache = finishedBooksCache();
     cache.clear();
     HalFile rf;
+    recoverFromBak(FINISHED_BOOKS_PATH);
     if (Storage.openFileForRead("X4P", FINISHED_BOOKS_PATH, rf)) {
       char chunk[256];
       size_t total = 0;
-      while (total < 8192) {
+      while (total < 65536) {
         const int n = rf.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
         if (n <= 0) break;
         cache.append(chunk, static_cast<size_t>(n));
@@ -1108,10 +1236,11 @@ inline void recordBookFinished(const std::string& path) {
 
   std::string data;
   HalFile rf;
+  recoverFromBak(FINISHED_BOOKS_PATH);
   if (Storage.openFileForRead("X4P", FINISHED_BOOKS_PATH, rf)) {
     char chunk[256];
     size_t total = 0;
-    while (total < 8192) {
+    while (total < 65536) {
       const int n = rf.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
       if (n <= 0) break;
       data.append(chunk, static_cast<size_t>(n));
@@ -1119,22 +1248,89 @@ inline void recordBookFinished(const std::string& path) {
     }
     rf.close();
   }
-  if (data.find(path) != std::string::npos) return;
+  // Whole-line match: one path can be the tail of another
+  if (("\n" + data).find("\n" + path + "\n") != std::string::npos) return;
 
-  HalFile wf;
-  if (Storage.openFileForWrite("X4P", FINISHED_BOOKS_PATH, wf)) {
-    if (!data.empty()) wf.write(reinterpret_cast<const uint8_t*>(data.data()), data.size());
-    wf.write(reinterpret_cast<const uint8_t*>(path.data()), path.size());
-    const uint8_t nl = '\n';
-    wf.write(&nl, 1);
-    wf.close();
-  }
+  writeSmallFileText(FINISHED_BOOKS_PATH, data + path + "\n");
   ++s.monthBooks;
   ++s.yearBooks;
   if (curYm != 0) s.lastYearMonth = curYm;
   if (curY != 0) s.lastYear = curY;
   finishedBooksLoaded() = false;
   saveStatsAtomic();
+}
+
+// Toggle finished status for a book (returns true if now marked finished)
+// Books the reader has un-marked; the Home screen must not mark them again.
+static constexpr const char* UNFINISHED_PATH = "/.crosspoint/unfinished.txt";
+
+inline std::string& autoFinishBlockCache() {
+  static std::string cache;
+  return cache;
+}
+
+inline bool isAutoFinishBlocked(const std::string& path) {
+  std::string& cache = autoFinishBlockCache();
+  if (cache.empty()) cache = "\n" + readSmallFileText(UNFINISHED_PATH, 16384);
+  return cache.find("\n" + path + "\n") != std::string::npos;
+}
+
+inline void blockAutoFinish(const std::string& path) {
+  if (isAutoFinishBlocked(path)) return;
+  const std::string data = readSmallFileText(UNFINISHED_PATH, 16384) + path + "\n";
+  writeSmallFileText(UNFINISHED_PATH, data);
+  autoFinishBlockCache() = "\n" + data;
+}
+
+inline bool toggleBookFinished(const std::string& path) {
+  if (path.empty()) return false;
+  if (!isBookFinished(path)) {
+    recordBookFinished(path);
+    return true;
+  }
+  loadStats();
+  auto& s = state();
+  std::string data;
+  HalFile rf;
+  recoverFromBak(FINISHED_BOOKS_PATH);
+  if (Storage.openFileForRead("X4P", FINISHED_BOOKS_PATH, rf)) {
+    char chunk[256];
+    size_t total = 0;
+    while (total < 65536) {
+      const int n = rf.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
+      if (n <= 0) break;
+      data.append(chunk, static_cast<size_t>(n));
+      total += static_cast<size_t>(n);
+    }
+    rf.close();
+  }
+  std::string out;
+  out.reserve(data.size());
+  size_t pos = 0;
+  bool removed = false;
+  while (pos < data.size()) {
+    size_t nl = data.find('\n', pos);
+    const size_t end = (nl == std::string::npos) ? data.size() : nl;
+    size_t len = end - pos;
+    if (len > 0 && data[pos + len - 1] == '\r') --len;
+    if (len == path.size() && data.compare(pos, len, path) == 0) {
+      removed = true;
+    } else if (len > 0) {
+      out.append(data, pos, len);
+      out.push_back('\n');
+    }
+    if (nl == std::string::npos) break;
+    pos = nl + 1;
+  }
+  if (removed) {
+    blockAutoFinish(path);
+    writeSmallFileText(FINISHED_BOOKS_PATH, out);
+    if (s.monthBooks > 0) --s.monthBooks;
+    if (s.yearBooks > 0) --s.yearBooks;
+    finishedBooksLoaded() = false;
+    saveStatsAtomic();
+  }
+  return false;
 }
 
 inline void saveCachedWeather(const CachedWeather& w) {
@@ -1183,18 +1379,19 @@ inline constexpr char BACKUP_PATH[] = "/.crosspoint/x4pro_backup.txt";
 
 
 inline bool exportPersonalBackup(std::string& statusOut) {
+  // Load first: saving an unloaded (empty) list would wipe the file on the card.
+  loadConfigs();
+  loadStats();
+  loadFavorites();
+  loadVocabSrs();
   saveStatsAtomic();
   saveFavorites();
   saveVocabSrs();
   const auto& s = state();
 
-  HalFile f;
-  if (!Storage.openFileForWrite("X4P", BACKUP_PATH, f)) {
-    statusOut = "Không ghi được file sao lưu";
-    return false;
-  }
+  std::string backup;
   auto wr = [&](const std::string& str) {
-    if (!str.empty()) f.write(reinterpret_cast<const uint8_t*>(str.data()), str.size());
+    backup += str;
   };
   auto wrSection = [&](const char* tag, const std::string& body) {
     wr(std::string("[") + tag + "]\n");
@@ -1210,19 +1407,29 @@ inline bool exportPersonalBackup(std::string& statusOut) {
            static_cast<unsigned>(s.preset), static_cast<unsigned>(s.warmSched));
   wrSection("CFG", cfgBuf);
   wrSection("STATS", readSmallFileText(STATS_PATH, 1024));
-  wrSection("FAVS", readSmallFileText(FAVORITES_PATH, 8192));
-  wrSection("FINISHED", readSmallFileText(FINISHED_BOOKS_PATH, 8192));
+  wrSection("FAVS", readSmallFileText(FAVORITES_PATH, 65536));
+  wrSection("FINISHED", readSmallFileText(FINISHED_BOOKS_PATH, 65536));
   wrSection("SRS", readSmallFileText(VOCAB_SRS_PATH, VOCAB_SRS_MAX_BYTES));
+  wrSection("UNFINISHED", readSmallFileText(UNFINISHED_PATH, 16384));
   wrSection("DICT_HISTORY", readSmallFileText(DICT_HISTORY_PATH, 8192));
-  f.close();
-  statusOut = "Đã sao lưu /.crosspoint/x4pro_backup.txt";
+  if (!writeFileAtomic(BACKUP_PATH, reinterpret_cast<const uint8_t*>(backup.data()), backup.size())) {
+    statusOut = "Không ghi được file sao lưu";
+    return false;
+  }
+  statusOut = "Đã sao lưu vào thẻ nhớ";
   return true;
 }
 
 inline bool importPersonalBackup(std::string& statusOut) {
-  const std::string data = readSmallFileText(BACKUP_PATH, 196608);
+  std::string data = readSmallFileText(BACKUP_PATH, 196608);
   if (data.empty()) {
     statusOut = "Không tìm thấy x4pro_backup.txt";
+    return false;
+  }
+  // A file edited on Windows has CRLF line ends.
+  data.erase(std::remove(data.begin(), data.end(), '\r'), data.end());
+  if (data.find("X4PRO_PERSONAL_BACKUP") == std::string::npos) {
+    statusOut = "File sao lưu không đúng định dạng";
     return false;
   }
   auto extract = [&](const char* tag) -> std::string {
@@ -1260,7 +1467,15 @@ inline bool importPersonalBackup(std::string& statusOut) {
     loadFavorites();
   }
   const std::string fin = extract("FINISHED");
-  if (!fin.empty()) writeSmallFileText(FINISHED_BOOKS_PATH, fin);
+  if (!fin.empty()) {
+    writeSmallFileText(FINISHED_BOOKS_PATH, fin);
+    finishedBooksLoaded() = false;
+  }
+  const std::string unf = extract("UNFINISHED");
+  if (!unf.empty()) {
+    writeSmallFileText(UNFINISHED_PATH, unf);
+    autoFinishBlockCache().clear();
+  }
   const std::string srs = extract("SRS");
   if (!srs.empty()) {
     writeSmallFileText(VOCAB_SRS_PATH, srs);
@@ -1353,10 +1568,54 @@ inline void recordDictHistory(const std::string& rawWord) {
     Storage.rename(DICT_HISTORY_PATH, DICT_HISTORY_BAK_PATH);
   }
   Storage.rename(DICT_HISTORY_TMP_PATH, DICT_HISTORY_PATH);
+
+  // Mirror newly looked-up word into dedicated /.crosspoint/dict_history.jsonl (never truncates upstream /vocabulary.jsonl)
+  auto jsonEscape = [](const std::string& in) -> std::string {
+    std::string e;
+    e.reserve(in.size() + 4);
+    for (unsigned char c : in) {
+      if (c == '"' || c == '\\') { e.push_back('\\'); e.push_back(static_cast<char>(c)); }
+      else if (c < 0x20) e.push_back(' ');
+      else e.push_back(static_cast<char>(c));
+    }
+    return e;
+  };
+  const std::string needle = "\"word\":\"" + jsonEscape(word) + "\"";
+  std::string existing;
+  {
+    HalFile jf;
+    if (Storage.openFileForRead("X4P", "/.crosspoint/dict_history.jsonl", jf)) {
+      char chunk[256];
+      size_t total = 0;
+      while (total < 65536) {
+        const int n = jf.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
+        if (n <= 0) break;
+        existing.append(chunk, static_cast<size_t>(n));
+        total += static_cast<size_t>(n);
+      }
+      jf.close();
+    }
+  }
+  if (existing.find(needle) == std::string::npos) {
+    std::string line = "{\"word\":\"" + jsonEscape(word) + "\",\"source\":\"zenix_dict_history\"}\n";
+    // Drop the oldest whole lines so the file stays under 16 KB.
+    while (!existing.empty() && existing.size() + line.size() > 16384) {
+      const size_t nl = existing.find('\n');
+      existing.erase(0, nl == std::string::npos ? existing.size() : nl + 1);
+    }
+    HalFile wf;
+    if (Storage.openFileForWrite("X4P", "/.crosspoint/dict_history.jsonl", wf)) {
+      if (!existing.empty()) wf.write(reinterpret_cast<const uint8_t*>(existing.data()), existing.size());
+      wf.write(reinterpret_cast<const uint8_t*>(line.data()), line.size());
+      wf.close();
+    }
+  }
 }
 
 inline void clearDictHistory() {
   if (Storage.exists(DICT_HISTORY_PATH)) Storage.remove(DICT_HISTORY_PATH);
+  // Also drop the backup, or recoverFromBak() would bring the history back.
+  if (Storage.exists(DICT_HISTORY_BAK_PATH)) Storage.remove(DICT_HISTORY_BAK_PATH);
 }
 
 

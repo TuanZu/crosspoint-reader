@@ -28,6 +28,7 @@
 #include "components/UIScale.h"
 #include "components/UITheme.h"
 #include "components/icons/listIcons.h"
+#include "custom/x4pro_runtime.h"
 #include "components/icons/search32.h"
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
@@ -74,14 +75,23 @@ constexpr library::SortOrder orderForTab(const int tab, const uint8_t descending
   return descending ? library::SortOrder::RecentDesc : library::SortOrder::RecentAsc;
 }
 
-const char* tabLabelFor(const int tab) {
-  // Not in the upstream I18n tables, which this overlay does not replace.
-  if (tab == GENRE_TAB) return "Thể loại";
-  if (tab == FOLDER_TAB) return "Thư mục";
-  if (tab == TITLE_TAB) return tr(STR_LIBRARY_TAB_TITLE);
-  if (tab == AUTHOR_TAB) return tr(STR_LIBRARY_TAB_AUTHOR);
-  return tr(STR_LIBRARY_TAB_RECENT);
-}
+constexpr uint32_t kLibraryTabIcons24[5][24] = {
+  // 0: Gần đây (Clock)
+  {0x000000, 0x000000, 0x007E00, 0x01FF80, 0x0381C0, 0x060060, 0x0C0C30, 0x180C18, 0x180C18, 0x300C0C, 0x300C0C, 0x300C0C,
+   0x300C0C, 0x300E0C, 0x30038C, 0x180098, 0x180018, 0x0C0030, 0x060060, 0x0381C0, 0x01FF80, 0x007E00, 0x000000, 0x000000},
+  // 1: Tiêu đề (Book)
+  {0x000000, 0x000000, 0x07FFE0, 0x0FFFF0, 0x0C0030, 0x0C0030, 0x0CFF30, 0x0CFF30, 0x0C0030, 0x0C0030, 0x0CFF30, 0x0CFF30,
+   0x0C0030, 0x0C0030, 0x0C0030, 0x0C0030, 0x0FFFF0, 0x0FFFF0, 0x0C0030, 0x0C0030, 0x0FFFF0, 0x07FFE0, 0x000000, 0x000000},
+  // 2: Tác giả (User)
+  {0x000000, 0x000000, 0x003C00, 0x007E00, 0x00E700, 0x00C300, 0x00C300, 0x00E700, 0x007E00, 0x003C00, 0x000000, 0x000000,
+   0x003C00, 0x00FF00, 0x01C380, 0x0300C0, 0x060060, 0x060060, 0x0C0030, 0x0C0038, 0x0C0038, 0x0C0018, 0x000000, 0x000000},
+  // 3: Thư mục (Folder)
+  {0x000000, 0x000000, 0x000000, 0x000000, 0x1FC000, 0x1FE000, 0x306000, 0x307FFC, 0x303FFC, 0x30000C, 0x30000C, 0x30000C,
+   0x30000C, 0x30000C, 0x30000C, 0x30000C, 0x30000C, 0x30000C, 0x30000C, 0x3FFFFC, 0x3FFFFC, 0x000000, 0x000000, 0x000000},
+  // 4: Thể loại (Tag)
+  {0x000000, 0x000000, 0x000000, 0x3FF800, 0x3FFC00, 0x300E00, 0x318700, 0x33C380, 0x33C1C0, 0x3180E0, 0x300070, 0x380038,
+   0x1C001C, 0x0E0038, 0x070070, 0x0380E0, 0x01C1C0, 0x00E380, 0x007700, 0x003E00, 0x001400, 0x000000, 0x000000, 0x000000},
+};
 
 // Hide system/metadata .txt files from Recent shelf and Search results.
 bool isSystemHiddenTxt(const std::string& path) {
@@ -591,10 +601,13 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
     }
   }
 
-  const char* STORE_OPTIONS[] = {tr(STR_OPEN), tr(STR_REMOVE_FROM_RECENTS), tr(STR_DELETE), tr(STR_LIBRARY_REBUILD)};
-  const char* INDEX_OPTIONS[] = {tr(STR_OPEN), tr(STR_DELETE), tr(STR_LIBRARY_REBUILD)};
+  const bool isFinished = X4ProRuntime::isBookFinished(path);
+  const char* finLabel = isFinished ? "Bỏ đánh dấu đã đọc" : "Đánh dấu đã đọc";
+  const char* STORE_OPTIONS[] = {tr(STR_OPEN), finLabel, "Thống kê đọc", tr(STR_REMOVE_FROM_RECENTS), tr(STR_DELETE),
+                                 tr(STR_LIBRARY_REBUILD)};
+  const char* INDEX_OPTIONS[] = {tr(STR_OPEN), finLabel, "Thống kê đọc", tr(STR_DELETE), tr(STR_LIBRARY_REBUILD)};
   app.clearTapFlash();
-  optionPopup.show(tr(STR_LIBRARY), title.c_str(), isStoreRow ? STORE_OPTIONS : INDEX_OPTIONS, isStoreRow ? 4 : 3, 0,
+  optionPopup.show(tr(STR_LIBRARY), title.c_str(), isStoreRow ? STORE_OPTIONS : INDEX_OPTIONS, isStoreRow ? 6 : 5, 0,
                    [this, path, title, isStoreRow](const int choice) {
                      swallowHeldReleases();
                      switch (choice) {
@@ -602,19 +615,40 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
                          openBookByPath(path);
                          break;
                        case 1:
+                         X4ProRuntime::toggleBookFinished(path);
+                         requestUpdate();
+                         break;
+                       case 2: {
+                         X4ProRuntime::loadStats();
+                         const auto& st = X4ProRuntime::state();
+                         const bool fin = X4ProRuntime::isBookFinished(path);
+                         static char b0[64], b1[64], b2[64], b3[64];
+                         std::snprintf(b0, sizeof(b0), "Trạng thái: %s", fin ? "Đã đọc xong" : "Đang đọc");
+                         std::snprintf(b1, sizeof(b1), "Hôm nay: %u phút · %u trang",
+                                       static_cast<unsigned>(st.todayMinutes), static_cast<unsigned>(st.todayPages));
+                         std::snprintf(b2, sizeof(b2), "Tháng này: %u phút · %u cuốn",
+                                       static_cast<unsigned>(st.monthMinutes), static_cast<unsigned>(st.monthBooks));
+                         std::snprintf(b3, sizeof(b3), "Năm nay: %u phút · %u cuốn",
+                                       static_cast<unsigned>(st.yearMinutes), static_cast<unsigned>(st.yearBooks));
+                         const char* INFO_ROWS[] = {b0, b1, b2, b3, "Đóng"};
+                         optionPopup.show("Thống kê (Toàn máy)", title.c_str(), INFO_ROWS, 5, 4,
+                                          [this](const int) { swallowHeldReleases(); });
+                         break;
+                       }
+                       case 3:
                          if (isStoreRow) {
                            promptRemoveRecentBook(path, title);
                          } else {
                            promptDeleteBookByPath(path, title);
                          }
                          break;
-                       case 2:
+                       case 4:
                          if (isStoreRow)
                            promptDeleteBookByPath(path, title);
                          else
                            promptRebuildIndex();
                          break;
-                       case 3:
+                       case 5:
                          if (isStoreRow) promptRebuildIndex();
                          break;
                        default:
@@ -656,6 +690,11 @@ void LibraryListActivity::resetAfterRebuild() {
   applyFilter();
   resolvePinned();
   if (folderView()) loadFolder();
+  if (genreView()) {
+    selectedGenre = -1;
+    genreBookOrdinals.clear();
+    loadGenres();
+  }
   auto& nav = activeNav();
   const int count = listCount();
   if (count == 0) {
@@ -766,7 +805,7 @@ void LibraryListActivity::openSearch() {
     query = std::get<KeyboardResult>(result.data).text;
     // Search covers the whole card, so its results are a title list, not the
     // contents of the current folder.
-    if (!query.empty() && folderView()) selectTab(TITLE_TAB, false);
+    if (!query.empty() && (folderView() || genreView())) selectTab(TITLE_TAB, false);
     applyFilter();
     auto& nav = activeNav();
     if (!query.empty() && filteredCount == 0 && !degraded) {
@@ -844,7 +883,12 @@ int LibraryListActivity::tabCount() const { return TAB_SLOTS; }
 
 int LibraryListActivity::activeTab() const { return activeTabIndex; }
 
-const char* LibraryListActivity::tabLabel(const int index) const { return tabLabelFor(index); }
+const char* LibraryListActivity::tabLabel(const int) const { return ""; }
+
+const uint32_t* LibraryListActivity::tabIconMask24(const int index) const {
+  if (index < 0 || index >= TAB_SLOTS) return nullptr;
+  return kLibraryTabIcons24[index];
+}
 
 fui::TabIndicator LibraryListActivity::tabIndicator(const int index) const {
   if (index != activeTab() || index == FOLDER_TAB || index == GENRE_TAB) return fui::TabIndicator::None;
@@ -1083,6 +1127,7 @@ void LibraryListActivity::loadGenres() {
     if (it != cache.end()) {
       joined = it->second;
     } else {
+      if (!cacheDirty) GUI.drawPopup(renderer, "Đang đọc thể loại...");
       joined = readEpubSubjectsJoined(path);
       cache[path] = joined;
       cacheDirty = true;

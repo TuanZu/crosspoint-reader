@@ -48,6 +48,9 @@ constexpr size_t MAX_STYLED_HTML_BYTES = 16 * 1024;
 
 
 bool g_ddSavedFlash = false;
+std::string g_ddSavedWord;
+// Styled layout frees the definition text, so keep a short plain copy for "+ Ôn tập".
+std::vector<std::pair<std::string, std::string>> g_ddSnippets;
 
 void appendWordToReadingTsv(const std::string& word, const std::string& def) {
   if (word.empty()) return;
@@ -71,6 +74,7 @@ void appendWordToReadingTsv(const std::string& word, const std::string& def) {
     f.write(reinterpret_cast<const uint8_t*>(line.data()), line.size());
     f.close();
     g_ddSavedFlash = true;
+    g_ddSavedWord = word;
   }
 }
 
@@ -165,6 +169,7 @@ bool DictionaryDefinitionActivity::enableLookup(Dictionary& dictionary, std::str
 
 void DictionaryDefinitionActivity::onEnter() {
   g_ddSavedFlash = false;
+  g_ddSavedWord.clear();
   Activity::onEnter();
   initialLayoutFailed = !prepareDefinition(content);
   if (initialLayoutFailed) {
@@ -176,6 +181,16 @@ void DictionaryDefinitionActivity::onEnter() {
 
 bool DictionaryDefinitionActivity::prepareDefinition(Definition& next, const bool forcePlain) {
   std::replace(next.text.begin(), next.text.end(), '\0', '\n');
+  if (!next.headword.empty() && !next.text.empty()) {
+    std::string snippet = next.text.substr(0, utf8SafeTruncateBuffer(next.text.data(),
+                                                                    std::min<size_t>(next.text.size(), 600)));
+    if (htmlDefinition) snippet = htmlToPlainText(std::move(snippet), DICTIONARY_PLAIN_HEADWORD_MARKER);
+    for (char& c : snippet) {
+      if (static_cast<unsigned char>(c) < 0x20) c = ' ';
+    }
+    if (g_ddSnippets.size() >= 8) g_ddSnippets.erase(g_ddSnippets.begin());
+    g_ddSnippets.emplace_back(next.headword, std::move(snippet));
+  }
   if (htmlDefinition && !forcePlain && next.text.size() <= MAX_STYLED_HTML_BYTES && layoutHtmlPages(next)) return true;
   if (htmlDefinition) {
     if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseSdFontCaches();
@@ -207,7 +222,8 @@ DictionaryDefinitionActivity::BodyArea DictionaryDefinitionActivity::bodyArea() 
   const int x = contentLeft + metrics.contentSidePadding;
   const int y = std::max(top, isInverted ? metrics.buttonHintsHeight : 0) + metrics.topPadding + metrics.headerHeight +
                 metrics.verticalSpacing;
-  const int bottomArea = std::max(bottom, metrics.buttonHintsHeight) + metrics.verticalSpacing;
+  const int bottomArea = std::max(bottom, metrics.buttonHintsHeight) + metrics.verticalSpacing +
+                         50;  // room for the two quick-action pills
   return {x, y, renderer.getScreenWidth() - contentLeft - contentRight - 2 * metrics.contentSidePadding,
           renderer.getScreenHeight() - y - bottomArea};
 }
@@ -635,7 +651,13 @@ void DictionaryDefinitionActivity::loop() {
       if (ty >= pillY0 && ty <= pillY1) {
         if (tx >= sw / 2) {
           // "+ Ôn tập" -> append to /Vocab/reading.tsv
-          appendWordToReadingTsv(content.headword, content.text);
+          if (content.headword != g_ddSavedWord) {
+            std::string def;
+            for (const auto& s : g_ddSnippets) {
+              if (s.first == content.headword) def = s.second;
+            }
+            appendWordToReadingTsv(content.headword, def);
+          }
           requestUpdate();
           return;
         } else {
@@ -803,6 +825,7 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
     renderer.drawText(UI_10_FONT_ID, 16 + (pillW - dlw) / 2, pillY + 10, dictLbl.c_str(), true);
 
     const int rx = 16 + pillW + 12;
+    g_ddSavedFlash = !content.headword.empty() && content.headword == g_ddSavedWord;
     const char* srsLbl = g_ddSavedFlash ? "Đã lưu!" : "+ Ôn tập";
     if (g_ddSavedFlash) renderer.drawRoundedRect(rx, pillY, pillW, pillH, 2, 10, true);
     else renderer.fillRoundedRect(rx, pillY, pillW, pillH, 10, Color::Black);

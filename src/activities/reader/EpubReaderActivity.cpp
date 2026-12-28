@@ -335,6 +335,37 @@ void drawLineGuideOverlay(GfxRenderer& renderer, const Page& page, const int fon
   }
 }
 
+void setReaderWarmth(const uint8_t warmth) {
+  if (SETTINGS.frontlightWarmth == warmth) return;
+  SETTINGS.frontlightWarmth = warmth;
+  SETTINGS.saveToFile();
+  if (Frontlight.present()) Frontlight.setWarmth(warmth);
+}
+
+// Raises warmth when the schedule starts and restores it when it ends. The old
+// value is kept on the card because deep sleep loses RAM overnight.
+void applyWarmSchedule() {
+  constexpr const char* PREV_PATH = "/.crosspoint/warm_prev.txt";
+  static int8_t prev = -1;
+  const int8_t cur = X4ProRuntime::isWarmScheduleActiveNow() ? 1 : 0;
+  if (cur == prev) return;
+  prev = cur;
+  const std::string saved = X4ProRuntime::readSmallFileText(PREV_PATH, 16);
+  if (cur) {
+    if (!saved.empty() || SETTINGS.frontlightWarmth >= 75) return;
+    HalFile f;
+    if (!Storage.openFileForWrite("X4P", PREV_PATH, f)) return;
+    char buf[8];
+    const int n = snprintf(buf, sizeof(buf), "%u", static_cast<unsigned>(SETTINGS.frontlightWarmth));
+    f.write(reinterpret_cast<const uint8_t*>(buf), static_cast<size_t>(n));
+    f.close();
+    setReaderWarmth(75);
+  } else if (!saved.empty()) {
+    setReaderWarmth(static_cast<uint8_t>(std::min(100, atoi(saved.c_str()))));
+    Storage.remove(PREV_PATH);
+  }
+}
+
 }  // namespace
 
 EpubReaderActivity::~EpubReaderActivity() {
@@ -887,6 +918,7 @@ void EpubReaderActivity::openClippings() {
 
 void EpubReaderActivity::loop() {
   X4ProRuntime::tickPomodoro(millis());
+  applyWarmSchedule();
   if (X4ProRuntime::darkSchedEnabled()) {
     const int8_t curActive = X4ProRuntime::isWarmScheduleActiveNow() ? 1 : 0;
     int8_t& prev = X4ProRuntime::darkSchedLastActive();
@@ -2543,7 +2575,15 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     drewClippingHighlights = drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
     page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
   }
-  X4ProRuntime::recordPageActivity(millis());
+  {
+    static uint32_t sLastPageKey = UINT32_MAX;
+    const uint32_t pageKey = (static_cast<uint32_t>(currentSpineIndex) << 16) |
+                             static_cast<uint16_t>(section ? section->currentPage : 0);
+    if (pageKey != sLastPageKey) {
+      sLastPageKey = pageKey;
+      X4ProRuntime::recordPageActivity(millis());
+    }
+  }
   drawLineGuideOverlay(renderer, *page, fontId, orientedMarginTop, orientedMarginLeft, orientedMarginRight);
   renderStatusBar();
   const auto tBwRender = millis();
@@ -3093,7 +3133,7 @@ std::string EpubReaderActivity::textRowName(int row) const {
   if (row == 7) return "Đường gióng dọc";
   if (row == 8) return "Chế độ đọc";
   if (row == 9) return "Pomodoro";
-  if (row == 10) return "Khóa cảm ứng";
+  if (row == 10) return "Khóa menu chạm";
   if (row == 11) return "Đổi từ điển";
   if (row == 12) return "Lịch đèn vàng";
   if (row == 13) return "Nền tối tự động";
@@ -3596,15 +3636,13 @@ void EpubReaderActivity::handleOverlayInput() {
               sPrevWarmth = SETTINGS.frontlightWarmth;
               sSavedWarmth = true;
             }
-            SETTINGS.frontlightWarmth = 75;
-            SETTINGS.saveToFile();
+            setReaderWarmth(75);
           }
         } else {
           SETTINGS.focusReadingEnabled = 0;
           if (sSavedWarmth && st.warmSched == X4ProRuntime::WarmScheduleMode::Off) {
-            SETTINGS.frontlightWarmth = sPrevWarmth;
+            setReaderWarmth(sPrevWarmth);
             sSavedWarmth = false;
-            SETTINGS.saveToFile();
           }
         }
         X4ProRuntime::saveLineGuideCfg();
@@ -3623,15 +3661,16 @@ void EpubReaderActivity::handleOverlayInput() {
         auto& st = X4ProRuntime::state();
         st.warmSched = static_cast<X4ProRuntime::WarmScheduleMode>((static_cast<uint8_t>(st.warmSched) + 1) % 4);
         X4ProRuntime::saveWarmScheduleCfg();
-        if (X4ProRuntime::isWarmScheduleActiveNow() && SETTINGS.frontlightWarmth < 75) {
-          SETTINGS.frontlightWarmth = 75;
-          SETTINGS.saveToFile();
-        }
+        applyWarmSchedule();
         requestUpdate();
       } else if (panelIndex == 13) {
         bool& en = X4ProRuntime::darkSchedEnabled();
         en = !en;
         X4ProRuntime::darkSchedLastActive() = -1;
+        if (!en && SETTINGS.screenInverted && X4ProRuntime::isWarmScheduleActiveNow()) {
+          SETTINGS.screenInverted = 0;
+          SETTINGS.saveToFile();
+        }
         if (en && X4ProRuntime::state().warmSched == X4ProRuntime::WarmScheduleMode::Off) {
           X4ProRuntime::state().warmSched = X4ProRuntime::WarmScheduleMode::Evening20;
           X4ProRuntime::saveWarmScheduleCfg();

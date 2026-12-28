@@ -200,6 +200,36 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
                             static_cast<int16_t>(tabRect.height - divider)};
   tabProps.divider = false;
   fui::tabBar(screen.frame(), slotsRect, tabProps);
+  if (count > 0) {
+    const int16_t gap = tabProps.gap;
+    const int16_t totalGap = static_cast<int16_t>(gap * (count - 1));
+    const int16_t slotW = static_cast<int16_t>((slotsRect.width - totalGap) / count);
+    for (int i = 0; i < count; ++i) {
+      const uint32_t* rows = tabIconMask24(i);
+      if (!rows) continue;
+      const int16_t slotX = static_cast<int16_t>(slotsRect.x + i * (slotW + gap));
+      const int16_t ix = static_cast<int16_t>(slotX + (slotW - 24) / 2);
+      const int16_t iy = static_cast<int16_t>(slotsRect.y + (slotsRect.height - 24) / 2);
+      const bool invert = (activeTab() == i) && (tabsFocused || metrics.tabPillFullSlot);
+      const fui::Paint ink = fui::Paint::solid(invert ? fui::Color::White : fui::Color::Black);
+      for (int y = 0; y < 24; ++y) {
+        const uint32_t row = rows[y];
+        int x = 0;
+        while (x < 24) {
+          if (!((row >> (23 - x)) & 1u)) {
+            ++x;
+            continue;
+          }
+          int x2 = x + 1;
+          while (x2 < 24 && ((row >> (23 - x2)) & 1u)) ++x2;
+          screen.target().fill(fui::Rect{static_cast<int16_t>(ix + x), static_cast<int16_t>(iy + y),
+                                         static_cast<int16_t>(x2 - x), 1},
+                               ink);
+          x = x2;
+        }
+      }
+    }
+  }
   screen.target().fill(fui::Rect{tabRect.x, static_cast<int16_t>(tabRect.bottom() - divider), tabRect.width, divider},
                        fui::Paint::solid(fui::Color::Black));
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
