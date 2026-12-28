@@ -1848,8 +1848,8 @@ static void drawZenixHugeDate(const GfxRenderer& renderer, const int topY, const
   }
 }
 
-// Digits at half the date size, left aligned. Returns the x after the last digit.
-static int drawZenixHalfNumber(const GfxRenderer& renderer, int penX, const int topY, const char* text) {
+// Digits at one third of the date size, left aligned. Returns the x after the last digit.
+static int drawZenixThirdNumber(const GfxRenderer& renderer, int penX, const int topY, const char* text) {
   const auto ink = [](const ZenixDateGlyph& g, const int x, const int y) {
     if (x >= g.w || y >= g.h) return false;
     return (kZenixDateBitmap[g.offset + y * ((g.w + 7) / 8) + (x >> 3)] & (0x80 >> (x & 7))) != 0;
@@ -1857,14 +1857,17 @@ static int drawZenixHalfNumber(const GfxRenderer& renderer, int penX, const int 
   for (const char* p = text; *p; ++p) {
     for (const auto& g : kZenixDateGlyphs) {
       if (g.ch != *p) continue;
-      const int top = topY + (kZenixDateGlyphs[0].top - g.top) / 2;
-      for (int y = 0; y < g.h; y += 2) {
-        for (int x = 0; x < g.w; x += 2) {
-          const int n = ink(g, x, y) + ink(g, x + 1, y) + ink(g, x, y + 1) + ink(g, x + 1, y + 1);
-          if (n >= 2) renderer.fillRect(penX + g.xoff / 2 + x / 2, top + y / 2, 1, 1, true);
+      const int top = topY + (kZenixDateGlyphs[0].top - g.top) / 3;
+      for (int y = 0; y < g.h; y += 3) {
+        for (int x = 0; x < g.w; x += 3) {
+          int n = 0;
+          for (int dy = 0; dy < 3; ++dy) {
+            for (int dx = 0; dx < 3; ++dx) n += ink(g, x + dx, y + dy);
+          }
+          if (n >= 5) renderer.fillRect(penX + g.xoff / 3 + x / 3, top + y / 3, 1, 1, true);
         }
       }
-      penX += g.adv / 2;
+      penX += g.adv / 3;
       break;
     }
   }
@@ -1999,8 +2002,9 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
   renderer.drawText(UI_10_FONT_ID, M, y + 10, "Hôm nay đã đọc", true);
   char readVal[16];
   snprintf(readVal, sizeof(readVal), "%lu", static_cast<unsigned long>(st.todayMinutes));
-  const int numEnd = drawZenixHalfNumber(renderer, M, y + 38, readVal);
-  renderer.drawText(UI_10_FONT_ID, numEnd + 8, y + 56, "phút", true);
+  const int numEnd = drawZenixThirdNumber(renderer, M, y + 42, readVal);
+  // Sit "phút" on the same baseline as the digits (31 px tall).
+  renderer.drawText(UI_10_FONT_ID, numEnd + 6, y + 73 - renderer.getFontAscenderSize(UI_10_FONT_ID), "phút", true);
   auto rightText = [&](const int ty, const char* text) {
     renderer.drawText(SMALL_FONT_ID, w - M - renderer.getTextWidth(SMALL_FONT_ID, text), ty, text, true);
   };
