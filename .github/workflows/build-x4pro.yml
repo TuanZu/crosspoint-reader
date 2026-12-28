@@ -12,7 +12,7 @@ on:
         description: "Phiên bản ghi trong tên file .bin"
         required: false
         type: string
-        default: "2.1.0-personal-v110"
+        default: "2.1.0-personal-v113"
   push:
     branches:
       - main
@@ -211,7 +211,7 @@ jobs:
       - name: Verify binary safety, checksum & size limit
         env:
           MAX_MB: ${{ inputs.max_firmware_mb || '6.20' }}
-          CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v110' }}
+          CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v113' }}
         run: |
           python3 - << 'PY'
           import os, struct, hashlib, shutil, sys
@@ -264,7 +264,7 @@ jobs:
               sys.exit(f"ERROR: Firmware {size_mb:.2f} MB exceeds safety limit {max_mb:.2f} MB!")
 
           os.makedirs("dist", exist_ok=True)
-          ver = os.environ.get("CUSTOM_VERSION", "2.1.0-personal-v110")
+          ver = os.environ.get("CUSTOM_VERSION", "2.1.0-personal-v113")
           out_name = "rom.bin"
           out_path = os.path.join("dist", out_name)
           shutil.copy2(fw_path, out_path)
