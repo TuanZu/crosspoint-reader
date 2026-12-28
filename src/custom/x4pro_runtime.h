@@ -48,6 +48,7 @@ inline constexpr char VOCAB_COMMON_TSV_PATH[] = "/Vocab/5000_common.tsv";
 inline constexpr char VOCAB_PREFS_PATH[] = "/.crosspoint/vocab_prefs.cfg";
 inline constexpr char VOCAB_HARD_TSV_PATH[] = "/Vocab/hard_words.tsv";
 inline constexpr char VOCAB_LAPSE_PATH[] = "/.crosspoint/vocab_lapses.tsv";
+inline constexpr char LAST_LIBRARY_DIR_PATH[] = "/.crosspoint/last_lib_dir.txt";
 inline constexpr char FINISHED_BOOKS_PATH[] = "/.crosspoint/finished_books.txt";
 inline constexpr uint32_t IDLE_CUTOFF_MS = 180000UL;  // 3 minutes idle guard
 
@@ -1711,6 +1712,32 @@ inline bool& finishedBooksLoaded() {
   static bool loaded = false;
   return loaded;
 }
+// ---------------------------------------------------------------------------
+// Last visited Folder path in LibraryListActivity (/.crosspoint/last_lib_dir.txt)
+// ---------------------------------------------------------------------------
+inline std::string loadLastLibraryDir() {
+  HalFile f;
+  if (!Storage.openFileForRead("X4P", LAST_LIBRARY_DIR_PATH, f)) return "/";
+  char buf[256];
+  const int n = f.read(reinterpret_cast<uint8_t*>(buf), sizeof(buf) - 1);
+  f.close();
+  if (n <= 0) return "/";
+  buf[n] = '\0';
+  std::string out = vocabTrim(std::string(buf));
+  if (out.empty() || out[0] != '/') return "/";
+  return out;
+}
+
+inline void saveLastLibraryDir(const std::string& dir) {
+  std::string d = dir.empty() ? std::string("/") : dir;
+  if (d[0] != '/') return;
+  if (d.size() > 250) return;
+  HalFile f;
+  if (!Storage.openFileForWrite("X4P", LAST_LIBRARY_DIR_PATH, f)) return;
+  f.write(reinterpret_cast<const uint8_t*>(d.data()), d.size());
+  f.close();
+}
+
 inline bool isBookFinished(const std::string& path) {
   if (path.empty()) return false;
   if (!finishedBooksLoaded()) {

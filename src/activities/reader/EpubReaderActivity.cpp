@@ -2351,6 +2351,9 @@ void EpubReaderActivity::renderBook() {
       if (curPct >= 99 && epub && !X4ProRuntime::isBookFinished(epub->getPath()) &&
           !X4ProRuntime::isAutoFinishBlocked(epub->getPath())) {
         X4ProRuntime::recordBookFinished(epub->getPath());
+        if (SETTINGS.moveFinishedToReadFolder && !isInReadFolder(epub->getPath())) {
+          pendingReadFolderMove = true;
+        }
       }
     }
   }

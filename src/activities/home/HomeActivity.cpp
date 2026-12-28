@@ -3227,7 +3227,7 @@ void HomeActivity::renderZenixMorePopup() {
   const std::string quoteItem = std::string("Trích dẫn: ") + X4ProRuntime::quoteSourceModeLabel(X4ProRuntime::loadQuoteSourceMode());
   const char* items[8] = {"Truyền tệp", "Lịch sử tra từ", pomoItem.c_str(), quoteItem.c_str(),
                           "Cập nhật thời tiết", "Sao lưu / Khôi phục",
-                          gZenixLyraArmed ? "Chạm lần nữa → Lyra" : "Về giao diện Lyra", "Cài đặt"};
+                          gZenixLyraArmed ? "Chạm lần nữa - Lyra" : "Về giao diện Lyra", "Cài đặt"};
   const int rowH = 52;
   const int lh12 = zenixLineH(renderer, UI_12_FONT_ID);
   const int textOffY = (rowH - lh12) / 2;

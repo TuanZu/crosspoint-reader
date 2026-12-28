@@ -383,6 +383,13 @@ void LibraryListActivity::onEnter() {
 
   // Entered while Confirm was still held (typical when launched from the home
   // menu): ignore its release, or we would open whatever sits at row 0.
+  {
+    const std::string savedDir = X4ProRuntime::loadLastLibraryDir();
+    if (!savedDir.empty() && savedDir != "/" && Storage.exists(savedDir.c_str())) {
+      folderPath = savedDir;
+      loadFolder();
+    }
+  }
   lockNextConfirmRelease = mappedInput.isPressed(MappedInputManager::Button::Confirm);
   requestUpdate(true);
 }
@@ -1276,6 +1283,7 @@ void LibraryListActivity::enterFolder(const std::string& path, const std::string
   {
     RenderLock lock(*this);
     folderPath = path;
+    X4ProRuntime::saveLastLibraryDir(folderPath);
     loadFolder();
     auto& nav = activeNav();
     nav.selected = folderEntries.empty() ? 0 : 1;
