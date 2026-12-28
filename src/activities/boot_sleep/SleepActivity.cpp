@@ -2011,8 +2011,9 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
   char side[48];
   snprintf(side, sizeof(side), "Mục tiêu %lu phút", static_cast<unsigned long>(st.dailyGoalMinutes));
   rightText(y + 12, side);
-  if (st.streakDays > 0) {
-    snprintf(side, sizeof(side), "Chuỗi %lu ngày", static_cast<unsigned long>(st.streakDays));
+  const uint32_t streak = X4ProRuntime::currentStreak();
+  if (streak > 0) {
+    snprintf(side, sizeof(side), "Chuỗi %lu ngày", static_cast<unsigned long>(streak));
     rightText(y + 34, side);
   }
   if (hasVocab) {

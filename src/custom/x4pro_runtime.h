@@ -317,6 +317,12 @@ inline void rollDayIfNeeded(uint32_t today) {
   s.todayPages = 0;
 }
 
+// streakDays only counts finished days; add today as soon as its goal is met.
+inline uint32_t currentStreak() {
+  const auto& s = state();
+  return s.streakDays + (s.todayMinutes >= s.dailyGoalMinutes ? 1 : 0);
+}
+
 // Power-loss safe file writes: write .tmp, keep the old file as .bak, then rename.
 inline void recoverFromBak(const char* path) {
   if (Storage.exists(path)) return;

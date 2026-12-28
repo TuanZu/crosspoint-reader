@@ -2639,8 +2639,8 @@ void HomeActivity::renderZenixStats() {
 
   const char* titles[6] = {"Chuỗi hiện tại", "Kỷ lục", "Tổng 7 ngày", "TB mỗi ngày", "Tháng này", "Năm nay"};
   char vals[6][32];
-  snprintf(vals[0], sizeof(vals[0]), "%lu", static_cast<unsigned long>(st.streakDays));
-  snprintf(vals[1], sizeof(vals[1]), "%lu", static_cast<unsigned long>(st.bestStreak));
+  snprintf(vals[0], sizeof(vals[0]), "%lu", static_cast<unsigned long>(X4ProRuntime::currentStreak()));
+  snprintf(vals[1], sizeof(vals[1]), "%lu", static_cast<unsigned long>(std::max<uint32_t>(st.bestStreak, X4ProRuntime::currentStreak())));
   formatZenixHours(vals[2], sizeof(vals[2]), total7);
   snprintf(vals[3], sizeof(vals[3]), "%lu phút", static_cast<unsigned long>(avg7));
   formatZenixHours(vals[4], sizeof(vals[4]), monthMins);
