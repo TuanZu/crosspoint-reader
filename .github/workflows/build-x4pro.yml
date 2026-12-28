@@ -12,7 +12,7 @@ on:
         description: "Phiên bản ghi trong tên file .bin"
         required: false
         type: string
-        default: "2.1.0-personal-v86"
+        default: "2.1.0-personal-v103"
   push:
     branches:
       - main
@@ -60,6 +60,14 @@ jobs:
           overlay src/vocabulary/VocabularyStore.cpp src/vocabulary/VocabularyStore.cpp
           overlay $A/home/HomeActivity.h $A/home/HomeActivity.h
           overlay src/components/UITheme.cpp src/components/UITheme.cpp
+          overlay src/components/themes/lyra/LyraTheme.cpp src/components/themes/lyra/LyraTheme.cpp
+          overlay src/activities/UiTabListActivity.h src/activities/UiTabListActivity.h
+          overlay src/activities/UiTabListActivity.cpp src/activities/UiTabListActivity.cpp
+          overlay lib/EpdFont/builtinFonts/ubuntu_8_regular.h lib/EpdFont/builtinFonts/ubuntu_8_regular.h
+          overlay lib/EpdFont/builtinFonts/ubuntu_10_regular.h lib/EpdFont/builtinFonts/ubuntu_10_regular.h
+          overlay lib/EpdFont/builtinFonts/ubuntu_10_bold.h lib/EpdFont/builtinFonts/ubuntu_10_bold.h
+          overlay lib/EpdFont/builtinFonts/ubuntu_12_regular.h lib/EpdFont/builtinFonts/ubuntu_12_regular.h
+          overlay lib/EpdFont/builtinFonts/ubuntu_12_bold.h lib/EpdFont/builtinFonts/ubuntu_12_bold.h
           overlay $A/settings/SettingsActivity.cpp $A/settings/SettingsActivity.cpp
           overlay $A/home/HomeActivity.cpp $A/home/HomeActivity.cpp
           overlay $A/library/LibraryListActivity.h $A/library/LibraryListActivity.h
@@ -203,7 +211,7 @@ jobs:
       - name: Verify binary safety, checksum & size limit
         env:
           MAX_MB: ${{ inputs.max_firmware_mb || '6.20' }}
-          CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v86' }}
+          CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v103' }}
         run: |
           python3 - << 'PY'
           import os, struct, hashlib, shutil, sys
@@ -256,7 +264,7 @@ jobs:
               sys.exit(f"ERROR: Firmware {size_mb:.2f} MB exceeds safety limit {max_mb:.2f} MB!")
 
           os.makedirs("dist", exist_ok=True)
-          ver = os.environ.get("CUSTOM_VERSION", "2.1.0-personal-v86")
+          ver = os.environ.get("CUSTOM_VERSION", "2.1.0-personal-v103")
           out_name = "rom.bin"
           out_path = os.path.join("dist", out_name)
           shutil.copy2(fw_path, out_path)
