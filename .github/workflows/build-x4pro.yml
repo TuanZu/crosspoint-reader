@@ -60,6 +60,7 @@ jobs:
           overlay src/vocabulary/VocabularyStore.cpp src/vocabulary/VocabularyStore.cpp
           overlay $A/home/HomeActivity.h $A/home/HomeActivity.h
           overlay src/components/UITheme.cpp src/components/UITheme.cpp
+          overlay src/components/themes/BaseTheme.cpp src/components/themes/BaseTheme.cpp
           overlay src/components/themes/lyra/LyraTheme.cpp src/components/themes/lyra/LyraTheme.cpp
           overlay src/activities/UiTabListActivity.h src/activities/UiTabListActivity.h
           overlay src/activities/UiTabListActivity.cpp src/activities/UiTabListActivity.cpp
@@ -97,6 +98,7 @@ jobs:
           grep -q "cyclePomodoro" $A/home/HomeActivity.cpp
           grep -q "dark_sched.cfg" src/custom/x4pro_runtime.h
           grep -q "gX4ProStatusBarHidden" $A/reader/EpubReaderActivity.cpp
+          grep -q "paddingBottom + 10 +" src/components/themes/BaseTheme.cpp
           grep -q '"WAKE"' $A/home/HomeActivity.cpp
           grep -q "estWpm" $A/home/HomeActivity.cpp
           grep -q "darkSchedEnabled" $A/reader/EpubReaderActivity.cpp
