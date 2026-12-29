@@ -918,6 +918,11 @@ void EpubReaderActivity::openClippings() {
 
 void EpubReaderActivity::loop() {
   X4ProRuntime::tickPomodoro(millis());
+  if (X4ProRuntime::pomodoroNotice() != 0) {
+    X4ProRuntime::pomodoroNotice() = 0;
+    haptic_feedback::touchAction();
+    requestUpdate();
+  }
   applyWarmSchedule();
   if (X4ProRuntime::darkSchedEnabled()) {
     const int8_t curActive = X4ProRuntime::isWarmScheduleActiveNow() ? 1 : 0;
