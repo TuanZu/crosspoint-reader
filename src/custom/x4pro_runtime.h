@@ -29,9 +29,9 @@ enum class ReadingPreset : uint8_t { Normal = 0, Focus = 1, Night = 2 };
 enum class WarmScheduleMode : uint8_t { Off = 0, Evening19 = 1, Evening20 = 2, Evening21 = 3 };
 
 inline constexpr uint8_t LINE_GUIDE_MODE_COUNT = 7;
-inline constexpr int8_t LINE_GUIDE_OFFSETS_PX[] = {0, 2, 3, 4, 6};  // index 2 (+3 px) protects Vietnamese low diacritics
-inline constexpr uint8_t LINE_GUIDE_DEFAULT_OFFSET_IDX = 2;
-inline constexpr uint8_t LINE_GUIDE_OFFSET_COUNT = 5;
+inline constexpr int8_t LINE_GUIDE_OFFSETS_PX[] = {-4, -3, -2, -1, 0, 2, 3, 4, 6};  // index 6 (+3 px) protects Vietnamese low diacritics
+inline constexpr uint8_t LINE_GUIDE_DEFAULT_OFFSET_IDX = 6;
+inline constexpr uint8_t LINE_GUIDE_OFFSET_COUNT = 9;
 inline constexpr char LINE_GUIDE_CFG_PATH[] = "/.crosspoint/line_guide.cfg";
 inline constexpr char WARM_SCHED_CFG_PATH[] = "/.crosspoint/frontlight_sched.cfg";
 inline constexpr char STATS_PATH[] = "/.crosspoint/reading_stats.json";
@@ -209,14 +209,22 @@ inline const char* guideLabel(LineGuideMode m) {
 inline const char* offsetLabel(uint8_t idx) {
   switch (idx) {
     case 0:
-      return "+0 px";
+      return "-4 px";
     case 1:
-      return "+2 px";
+      return "-3 px";
     case 2:
-      return "+3 px";
+      return "-2 px";
     case 3:
-      return "+4 px";
+      return "-1 px";
     case 4:
+      return "+0 px";
+    case 5:
+      return "+2 px";
+    case 6:
+      return "+3 px";
+    case 7:
+      return "+4 px";
+    case 8:
       return "+6 px";
     default:
       return "+3 px";

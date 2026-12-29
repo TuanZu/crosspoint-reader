@@ -266,7 +266,10 @@ void drawLineGuideOverlay(GfxRenderer& renderer, const Page& page, const int fon
   if (bodyWidth <= 0) return;
 
   if (mode != LineGuideMode::Off) {
-    const int extraOffset = X4ProRuntime::LINE_GUIDE_OFFSETS_PX[st.guideOffsetIdx];
+    const uint8_t oIdx = st.guideOffsetIdx < X4ProRuntime::LINE_GUIDE_OFFSET_COUNT
+                             ? st.guideOffsetIdx
+                             : X4ProRuntime::LINE_GUIDE_DEFAULT_OFFSET_IDX;
+    const int extraOffset = X4ProRuntime::LINE_GUIDE_OFFSETS_PX[oIdx];
     int lastY = -100;
 
     for (const auto& element : page.elements) {
