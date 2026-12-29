@@ -3406,20 +3406,17 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
     currentPageVisibleOffsetSet = false;
   }
 
-  if (currentPageNextY + contentHeight > viewportHeight) {
-    // A paragraph's trailing margin (and the reader's optional extra paragraph
-    // gap) is not content. If that spacing alone prevents this next line from
-    // fitting, drop it at the page edge instead of leaving a visibly empty line
-    // at the bottom. Padding is deliberately excluded: it belongs to the box.
+  if (currentPageNextY + lineHeight > viewportHeight) {
+    // A paragraph's trailing margin/padding (and the reader's optional extra
+    // paragraph gap) should not leave a visibly empty line at the page edge.
     if (pendingTrailingPageSpacing > 0 &&
-        currentPageNextY - pendingTrailingPageSpacing + contentHeight <= viewportHeight) {
+        currentPageNextY - pendingTrailingPageSpacing + lineHeight <= viewportHeight) {
       currentPageNextY = static_cast<int16_t>(currentPageNextY - pendingTrailingPageSpacing);
     }
     pendingTrailingPageSpacing = 0;
 
-    // Re-evaluate after dropping the provisional spacing. The next line may
-    // now fit on this page, which is the exact case this adjustment targets.
-    if (currentPageNextY + contentHeight > viewportHeight) {
+    // Re-evaluate after dropping the provisional spacing.
+    if (currentPageNextY + lineHeight > viewportHeight) {
       size_t paragraphLines = 0;
       const size_t carry = linesToCarry(paragraphLines);
       breakPageCarryingLines(carry, paragraphLines, visibleOffset);
@@ -3535,6 +3532,7 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
     }
     if (blockStyle.paddingBottom > 0) {
       currentPageNextY += blockStyle.paddingBottom;
+      trailingPageSpacing += blockStyle.paddingBottom;
     }
 
     if (extraParagraphSpacing) {

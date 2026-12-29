@@ -98,7 +98,8 @@ namespace {
 // v84: Disable paragraph orphan/widow carry-over (orphans=1, widows=1) to fill page bottoms; keep heading keep-with-next.
 // v85: Discard trailing paragraph margins/extra paragraph gap only when they alone
 //       strand the next line at a page edge.
-constexpr uint8_t SECTION_FILE_VERSION = 85;
+// v86: Check page overflow using lineHeight and allow trailing paddingBottom to collapse at page edge.
+constexpr uint8_t SECTION_FILE_VERSION = 86;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
