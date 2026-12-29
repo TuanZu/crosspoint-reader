@@ -3318,6 +3318,39 @@ bool ChapterHtmlSlimParser::canCarry(const size_t carry) const {
   return true;
 }
 
+// Spreads the leftover height of a full page between its lines, so the last line
+// sits just above the status bar. Pages holding anything other than text lines
+// (images, rules, drop caps, borders) are left as laid out.
+void ChapterHtmlSlimParser::justifyPageVertically() {
+  constexpr int BOTTOM_GAP = 2;
+  if (!currentPage) return;
+  auto& elements = currentPage->elements;
+  const int count = static_cast<int>(elements.size());
+  if (count < 2) return;
+  for (const auto& element : elements) {
+    if (element->getTag() != TAG_PageLine) return;
+  }
+  const auto& last = static_cast<const PageLine&>(*elements.back());
+  const int lastFontId = last.getBlock()->blockFontId(fontId);
+  const int fullHeight = renderer.getLineHeight(lastFontId);
+  const int lastHeight = std::max(fullHeight, renderer.getLineHeight(lastFontId, lineCompression));
+  const int slack = viewportHeight - BOTTOM_GAP - (last.yPos + lastHeight);
+  // A large hole (a heading moved to the next page, say) is better left alone
+  // than turned into very loose line spacing.
+  if (slack <= 0 || slack > fullHeight * 2 || slack > (count - 1) * (fullHeight / 5)) return;
+
+  // Links move with the line they sit on: find that line before anything shifts.
+  for (auto& link : currentPage->links) {
+    const int middle = link.y + link.height / 2;
+    int index = 0;
+    while (index + 1 < count && elements[index + 1]->yPos <= middle) index++;
+    link.y = static_cast<int16_t>(link.y + slack * index / (count - 1));
+  }
+  for (int i = 1; i < count; ++i) {
+    elements[i]->yPos = static_cast<int16_t>(elements[i]->yPos + slack * i / (count - 1));
+  }
+}
+
 // Completes the page, moving its last `carry` lines (validated by canCarry) and their
 // link areas to the top of the next page with their spacing intact.
 void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const size_t paragraphLines,
@@ -3365,6 +3398,7 @@ void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const siz
     }
   }
 
+  justifyPageVertically();
   setCurrentPageVisibleOffset(visibleOffset);
   emitCurrentPage();
   completedPageCount++;

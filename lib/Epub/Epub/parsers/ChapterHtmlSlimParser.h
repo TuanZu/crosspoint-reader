@@ -167,6 +167,7 @@ class ChapterHtmlSlimParser {
   size_t linesToCarry(size_t& paragraphLines) const;
   size_t keepWithNextCarry() const;
   bool canCarry(size_t carry) const;
+  void justifyPageVertically();
   void breakPageCarryingLines(size_t carry, size_t paragraphLines, uint32_t visibleOffset);
   std::vector<BoxScope> boxScopes;
   static constexpr size_t MAX_GRID_TABLE_COLUMNS = 4;
