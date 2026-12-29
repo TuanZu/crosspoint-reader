@@ -2083,7 +2083,7 @@ void EpubReaderActivity::renderBook() {
     // Trim excess fixed vertical gap above the footer (statusBarVerticalMargin=19px + bottomPad=6px)
     // so the last reading line sits cleanly close to the status bar across all font sizes.
     const int bottomPad = textLaneVisible ? 0 : SETTINGS.screenMargin;
-    const int adjStatusLane = textLaneVisible ? std::max(0, statusLane - 12) : statusLane;
+    const int adjStatusLane = statusLane;
     orientedMarginBottom += bottomPad + adjStatusLane;
   }
 

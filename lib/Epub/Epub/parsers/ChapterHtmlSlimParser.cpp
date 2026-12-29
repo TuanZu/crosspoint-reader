@@ -3406,17 +3406,17 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
     currentPageVisibleOffsetSet = false;
   }
 
-  if (currentPageNextY + lineHeight > viewportHeight) {
+  if (currentPageNextY + contentHeight > viewportHeight) {
     // A paragraph's trailing margin/padding (and the reader's optional extra
     // paragraph gap) should not leave a visibly empty line at the page edge.
     if (pendingTrailingPageSpacing > 0 &&
-        currentPageNextY - pendingTrailingPageSpacing + lineHeight <= viewportHeight) {
+        currentPageNextY - pendingTrailingPageSpacing + contentHeight <= viewportHeight) {
       currentPageNextY = static_cast<int16_t>(currentPageNextY - pendingTrailingPageSpacing);
     }
     pendingTrailingPageSpacing = 0;
 
     // Re-evaluate after dropping the provisional spacing.
-    if (currentPageNextY + lineHeight > viewportHeight) {
+    if (currentPageNextY + contentHeight > viewportHeight) {
       size_t paragraphLines = 0;
       const size_t carry = linesToCarry(paragraphLines);
       breakPageCarryingLines(carry, paragraphLines, visibleOffset);

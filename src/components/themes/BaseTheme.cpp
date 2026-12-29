@@ -875,7 +875,7 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
   const auto screenHeight = renderer.getScreenHeight();
   const int statusBarHeight =
       fillMargin ? UITheme::getReaderStatusBarHeight() : UITheme::getInstance().getStatusBarHeight();
-  auto textY = screenHeight - statusBarHeight - orientedMarginBottom - paddingBottom + 10 +
+  auto textY = screenHeight - statusBarHeight - orientedMarginBottom - paddingBottom + 4 +
                UITheme::getStatusBarOffsetY(renderer);
 
   // The side clusters sit in the bottom corners: clear the panel's rounded corners too.
