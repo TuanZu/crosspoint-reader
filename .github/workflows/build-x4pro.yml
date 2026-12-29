@@ -12,7 +12,7 @@ on:
         description: "Phiên bản ghi trong tên file .bin"
         required: false
         type: string
-        default: "2.1.0-personal-v117"
+        default: "2.1.0-personal-v122"
   push:
     branches:
       - main
@@ -76,6 +76,9 @@ jobs:
           overlay $A/reader/EpubReaderActivity.cpp $A/reader/EpubReaderActivity.cpp
           overlay $A/reader/DictionaryDefinitionActivity.cpp $A/reader/DictionaryDefinitionActivity.cpp
           overlay lib/LibraryIndex/LibraryBuilder.cpp lib/LibraryIndex/LibraryBuilder.cpp
+          overlay lib/Epub/Epub/parsers/ChapterHtmlSlimParser.h lib/Epub/Epub/parsers/ChapterHtmlSlimParser.h
+          overlay lib/Epub/Epub/parsers/ChapterHtmlSlimParser.cpp lib/Epub/Epub/parsers/ChapterHtmlSlimParser.cpp
+          overlay lib/Epub/Epub/Section.cpp lib/Epub/Epub/Section.cpp
 
           grep -q line_guide.cfg src/custom/x4pro_runtime.h
           grep -q "Sparse Dots" src/custom/x4pro_runtime.h
@@ -211,7 +214,7 @@ jobs:
       - name: Verify binary safety, checksum & size limit
         env:
           MAX_MB: ${{ inputs.max_firmware_mb || '6.20' }}
-          CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v117' }}
+          CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v122' }}
         run: |
           python3 - << 'PY'
           import os, struct, hashlib, shutil, sys
@@ -264,7 +267,7 @@ jobs:
               sys.exit(f"ERROR: Firmware {size_mb:.2f} MB exceeds safety limit {max_mb:.2f} MB!")
 
           os.makedirs("dist", exist_ok=True)
-          ver = os.environ.get("CUSTOM_VERSION", "2.1.0-personal-v117")
+          ver = os.environ.get("CUSTOM_VERSION", "2.1.0-personal-v122")
           out_name = "rom.bin"
           out_path = os.path.join("dist", out_name)
           shutil.copy2(fw_path, out_path)
