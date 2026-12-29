@@ -202,14 +202,16 @@ inline const char* guideLabel(LineGuideMode m) {
       return "Gạch đôi";
     case LineGuideMode::Off:
     default:
-      returninline const char* offsetLabel(uint8_t idx) {
+      return "Tắt";
+  }
+}
+
+inline const char* offsetLabel(uint8_t idx) {
   static const char* const kLabels[LINE_GUIDE_OFFSET_COUNT] = {
       "-6 px", "-5 px", "-4 px", "-3 px", "-2 px", "-1 px",
       "0 px",
       "+1 px", "+2 px", "+3 px", "+4 px", "+5 px", "+6 px"};
   return kLabels[idx < LINE_GUIDE_OFFSET_COUNT ? idx : LINE_GUIDE_DEFAULT_OFFSET_IDX];
-} "+3 px";
-  }
 }
 
 inline const char* presetLabel(ReadingPreset p) {
