@@ -96,7 +96,8 @@ namespace {
 // v81: Support final shaping of Arabic ae (U+06D5)
 // v83: Lines store whether they are a heading and, in tables, their cell's right edge, for reading guidelines.
 // v84: Disable paragraph orphan/widow carry-over (orphans=1, widows=1) to fill page bottoms; keep heading keep-with-next.
-constexpr uint8_t SECTION_FILE_VERSION = 84;
+// v85: Completely disable orphan/widow and keep-with-next carry-over; check page overflow with lineHeight.
+constexpr uint8_t SECTION_FILE_VERSION = 85;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

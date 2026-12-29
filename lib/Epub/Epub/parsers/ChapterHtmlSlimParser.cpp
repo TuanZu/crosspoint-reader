@@ -3294,15 +3294,12 @@ int ChapterHtmlSlimParser::prepareBlockFont(ParsedText& text, const float scale)
 }
 
 size_t ChapterHtmlSlimParser::linesToCarry(size_t& paragraphLines) const {
-  // Orphan/widow carry-over disabled (orphans=1, widows=1) so paragraphs fill down to the bottom margin.
+  // All orphan/widow and keep-with-next line carry-over completely disabled.
   paragraphLines = 0;
-  // A heading still moves with what follows when none of the next block would stay on this page.
-  const size_t carry = (keepWithNextLines > 0 && paragraphLinesOnPage == 0) ? keepWithNextLines : 0;
-  if (canCarry(carry)) return carry;
   return 0;
 }
 
-size_t ChapterHtmlSlimParser::keepWithNextCarry() const { return canCarry(keepWithNextLines) ? keepWithNextLines : 0; }
+size_t ChapterHtmlSlimParser::keepWithNextCarry() const { return 0; }
 
 // Only the page's trailing text lines move, and never everything on the page.
 bool ChapterHtmlSlimParser::canCarry(const size_t carry) const {
@@ -3404,7 +3401,7 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
     currentPageVisibleOffsetSet = false;
   }
 
-  if (currentPageNextY + contentHeight > viewportHeight) {
+  if (currentPageNextY + lineHeight > viewportHeight) {
     size_t paragraphLines = 0;
     const size_t carry = linesToCarry(paragraphLines);
     breakPageCarryingLines(carry, paragraphLines, visibleOffset);
