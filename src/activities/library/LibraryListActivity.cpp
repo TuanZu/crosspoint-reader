@@ -1262,8 +1262,8 @@ void LibraryListActivity::loadFolder() {
   }
   // Folders first. Compare without diacritics, so "Ánh" sits with A, not after Z.
   std::sort(folderEntries.begin(), folderEntries.end(), [](const std::string& a, const std::string& b) {
-    const bool aDir = a.back() == '/';
-    const bool bDir = b.back() == '/';
+    const bool aDir = !a.empty() && a.back() == '/';
+    const bool bDir = !b.empty() && b.back() == '/';
     if (aDir != bDir) return aDir;
     return FsHelpers::naturalLess(library::fold(a), library::fold(b));
   });

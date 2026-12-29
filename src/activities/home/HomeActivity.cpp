@@ -1456,7 +1456,8 @@ void HomeActivity::loadZenixVocab() {
     return rbuf[rpos++];
   };
 
-  std::unordered_set<std::string> seenWords;
+  std::unordered_set<uint64_t> seenWords;
+  seenWords.reserve(1024);
   const uint32_t newCap = X4ProRuntime::vocabDailyNewRemaining();
   uint32_t newLoaded = 0;
 
@@ -1475,7 +1476,7 @@ void HomeActivity::loadZenixVocab() {
     if (!X4ProRuntime::parseVocabRow(line, row)) continue;  // header, or no meaning to show
     const std::string wText = row.word;
     // The same word can be saved by the lookup history and again by "+ Ôn tập"
-    if (!seenWords.insert(wText).second) continue;
+    if (!seenWords.insert(X4ProRuntime::vocabHash64(wText)).second) continue;
 
     ++gZenixDeckTotalWords;
     {
@@ -2796,7 +2797,7 @@ void HomeActivity::renderZenixVocab() {
   drawZenixPillText(renderer, UI_12_FONT_ID, 32, gZenixVocabBtnY[2], w - 64, vbH, "Đổi bộ từ", true, EpdFontFamily::REGULAR);
 
   // Row 3: 3-pill daily new-word limit selector (20 / 30 / 50 từ/ngày)
-  static const uint8_t kNewLimits[3] = {20, 30, 50};
+  const auto& kNewLimits = X4ProRuntime::VOCAB_DAILY_NEW_LIMITS;
   const uint8_t activeLim = X4ProRuntime::vocabDailyNewLimit();
   const int pGap = 10;
   const int pTotalW = w - 64;
@@ -3658,10 +3659,12 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
     }
     if (ty >= gZenixVocabBtnY[3] && ty <= gZenixVocabBtnY[3] + 48) {
       RenderLock lock;
-      static const uint8_t kNewLimits[3] = {20, 30, 50};
+      const auto& kNewLimits = X4ProRuntime::VOCAB_DAILY_NEW_LIMITS;
       const int relX = std::clamp(tx - 32, 0, w - 65);
       const int pIdx = std::clamp(relX * 3 / (w - 64), 0, 2);
-      X4ProRuntime::setVocabDailyNewLimit(kNewLimits[pIdx]);
+      const uint8_t picked = kNewLimits[pIdx];
+      if (picked == X4ProRuntime::vocabDailyNewLimit()) return true;
+      X4ProRuntime::setVocabDailyNewLimit(picked);
       loadZenixVocab();
       char tb[48];
       snprintf(tb, sizeof(tb), "Giới hạn từ mới: %u từ/ngày", static_cast<unsigned>(kNewLimits[pIdx]));

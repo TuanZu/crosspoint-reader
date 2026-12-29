@@ -29,9 +29,9 @@ enum class ReadingPreset : uint8_t { Normal = 0, Focus = 1, Night = 2 };
 enum class WarmScheduleMode : uint8_t { Off = 0, Evening19 = 1, Evening20 = 2, Evening21 = 3 };
 
 inline constexpr uint8_t LINE_GUIDE_MODE_COUNT = 7;
-inline constexpr int8_t LINE_GUIDE_OFFSETS_PX[] = {-4, -3, -2, -1, 0, 2, 3, 4, 6};  // index 6 (+3 px) protects Vietnamese low diacritics
-inline constexpr uint8_t LINE_GUIDE_DEFAULT_OFFSET_IDX = 6;
-inline constexpr uint8_t LINE_GUIDE_OFFSET_COUNT = 9;
+inline constexpr int8_t LINE_GUIDE_OFFSETS_PX[] = {-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6};  // index 9 (+3 px) protects Vietnamese low diacritics
+inline constexpr uint8_t LINE_GUIDE_DEFAULT_OFFSET_IDX = 9;
+inline constexpr uint8_t LINE_GUIDE_OFFSET_COUNT = 13;
 inline constexpr char LINE_GUIDE_CFG_PATH[] = "/.crosspoint/line_guide.cfg";
 inline constexpr char WARM_SCHED_CFG_PATH[] = "/.crosspoint/frontlight_sched.cfg";
 inline constexpr char STATS_PATH[] = "/.crosspoint/reading_stats.json";
@@ -202,32 +202,13 @@ inline const char* guideLabel(LineGuideMode m) {
       return "Gạch đôi";
     case LineGuideMode::Off:
     default:
-      return "Tắt";
-  }
-}
-
-inline const char* offsetLabel(uint8_t idx) {
-  switch (idx) {
-    case 0:
-      return "-4 px";
-    case 1:
-      return "-3 px";
-    case 2:
-      return "-2 px";
-    case 3:
-      return "-1 px";
-    case 4:
-      return "+0 px";
-    case 5:
-      return "+2 px";
-    case 6:
-      return "+3 px";
-    case 7:
-      return "+4 px";
-    case 8:
-      return "+6 px";
-    default:
-      return "+3 px";
+      returninline const char* offsetLabel(uint8_t idx) {
+  static const char* const kLabels[LINE_GUIDE_OFFSET_COUNT] = {
+      "-6 px", "-5 px", "-4 px", "-3 px", "-2 px", "-1 px",
+      "0 px",
+      "+1 px", "+2 px", "+3 px", "+4 px", "+5 px", "+6 px"};
+  return kLabels[idx < LINE_GUIDE_OFFSET_COUNT ? idx : LINE_GUIDE_DEFAULT_OFFSET_IDX];
+} "+3 px";
   }
 }
 
@@ -351,12 +332,25 @@ inline bool writeFileAtomic(const char* path, const uint8_t* data, size_t size) 
   if (!Storage.openFileForWrite("X4P", tmp.c_str(), f)) return false;
   const size_t written = size > 0 ? f.write(data, size) : 0;
   f.close();
-  if (written != size) return false;  // keep the old file
+  if (written != size) {
+    Storage.remove(tmp.c_str());  // clean stale partial temp file
+    return false;                 // keep the old file untouched
+  }
+  bool movedOld = false;
   if (Storage.exists(path)) {
     if (Storage.exists(bak.c_str())) Storage.remove(bak.c_str());
-    if (!Storage.rename(path, bak.c_str())) return false;
+    if (!Storage.rename(path, bak.c_str())) {
+      Storage.remove(tmp.c_str());
+      return false;
+    }
+    movedOld = true;
   }
-  return Storage.rename(tmp.c_str(), path);
+  if (!Storage.rename(tmp.c_str(), path)) {
+    if (movedOld && !Storage.exists(path)) Storage.rename(bak.c_str(), path);
+    Storage.remove(tmp.c_str());
+    return false;
+  }
+  return true;
 }
 
 inline void saveStatsAtomic() {
@@ -379,18 +373,8 @@ inline void saveStatsAtomic() {
                          static_cast<unsigned long>(s.weekVocabReviews[2]), static_cast<unsigned long>(s.weekVocabReviews[3]),
                          static_cast<unsigned long>(s.weekVocabReviews[4]), static_cast<unsigned long>(s.weekVocabReviews[5]),
                          static_cast<unsigned long>(s.weekVocabReviews[6]));
-  if (n <= 0) return;
-
-  HalFile f;
-  if (!Storage.openFileForWrite("X4P", STATS_TMP_PATH, f)) return;
-  f.write(reinterpret_cast<const uint8_t*>(buf), static_cast<size_t>(n));
-  f.close();
-
-  if (Storage.exists(STATS_PATH)) {
-    Storage.remove(STATS_BAK_PATH);
-    Storage.rename(STATS_PATH, STATS_BAK_PATH);
-  }
-  Storage.rename(STATS_TMP_PATH, STATS_PATH);
+  if (n <= 0 || n >= static_cast<int>(sizeof(buf))) return;
+  writeFileAtomic(STATS_PATH, reinterpret_cast<const uint8_t*>(buf), static_cast<size_t>(n));
 }
 
 inline void loadStats() {
@@ -609,27 +593,30 @@ inline void tickPomodoro(uint32_t nowMs) {
 
 inline void advancePomodoro(uint32_t elapsedSec) {
   auto& s = state();
+  if (s.pomoMinutes == 0) {
+    s.pomoRunning = false;
+    s.pomoInBreak = false;
+    s.pomoRemainSec = 0;
+    return;
+  }
 
   // Carry the overshoot across phases (O(1) even after very long sleep).
-  const int32_t focusSec = static_cast<int32_t>(s.pomoMinutes) * 60;
-  const int32_t breakSec = 5 * 60;
-  const int32_t cycleSec = focusSec + breakSec;
-  int32_t rem = s.pomoRemainSec - static_cast<int32_t>(elapsedSec);
+  const int64_t focusSec = static_cast<int64_t>(s.pomoMinutes) * 60;
+  const int64_t breakSec = 5 * 60;
+  const int64_t cycleSec = focusSec + breakSec;
+  int64_t rem = static_cast<int64_t>(s.pomoRemainSec) - static_cast<int64_t>(elapsedSec);
   if (rem <= 0 && cycleSec > 0) {
-    const int32_t over = (-rem) % cycleSec;
-    const int32_t curPhase = s.pomoInBreak ? breakSec : focusSec;
-    const int32_t fullCycles = (-rem) / cycleSec;
-    // Flip at most twice across the remainder.
+    const int64_t over = (-rem) % cycleSec;
+    const int64_t fullCycles = (-rem) / cycleSec;
     rem = -over;
     if (fullCycles > 0) pomodoroNotice() = s.pomoInBreak ? 2 : 1;
-    (void)curPhase;
   }
-  s.pomoRemainSec = rem;
-  while (s.pomoRemainSec <= 0) {
+  while (rem <= 0) {
     pomodoroNotice() = s.pomoInBreak ? 2 : 1;
     s.pomoInBreak = !s.pomoInBreak;
-    s.pomoRemainSec += s.pomoInBreak ? breakSec : focusSec;
+    rem += s.pomoInBreak ? breakSec : focusSec;
   }
+  s.pomoRemainSec = static_cast<int32_t>(rem);
 }
 
 // Called right before sleep: bring the countdown up to date, then store it.
@@ -802,6 +789,18 @@ inline std::string cleanVocabMeaning(const std::string& word, const std::string&
     s += "...";
   }
   return s;
+}
+
+// Shared daily new-word limit presets and 64-bit FNV-1a hash for low-RAM deduplication.
+inline constexpr uint8_t VOCAB_DAILY_NEW_LIMITS[3] = {20, 30, 50};
+
+inline uint64_t vocabHash64(const std::string& s) {
+  uint64_t h = 14695981039346656037ULL;
+  for (const unsigned char c : s) {
+    h ^= static_cast<uint64_t>(c);
+    h *= 1099511628211ULL;
+  }
+  return h;
 }
 
 // Returns false for headers and for rows that carry no meaning at all.
@@ -1793,6 +1792,11 @@ inline bool& finishedBooksLoaded() {
 // ---------------------------------------------------------------------------
 // Last visited Folder path in LibraryListActivity (/.crosspoint/last_lib_dir.txt)
 // ---------------------------------------------------------------------------
+inline std::string& lastSavedLibraryDirCache() {
+  static std::string cached;
+  return cached;
+}
+
 inline std::string loadLastLibraryDir() {
   HalFile f;
   if (!Storage.openFileForRead("X4P", LAST_LIBRARY_DIR_PATH, f)) return "/";
@@ -1803,6 +1807,7 @@ inline std::string loadLastLibraryDir() {
   buf[n] = '\0';
   std::string out = vocabTrim(std::string(buf));
   if (out.empty() || out[0] != '/') return "/";
+  lastSavedLibraryDirCache() = out;
   return out;
 }
 
@@ -1810,10 +1815,13 @@ inline void saveLastLibraryDir(const std::string& dir) {
   std::string d = dir.empty() ? std::string("/") : dir;
   if (d[0] != '/') return;
   if (d.size() > 250) return;
+  std::string& cached = lastSavedLibraryDirCache();
+  if (cached == d) return;
   HalFile f;
   if (!Storage.openFileForWrite("X4P", LAST_LIBRARY_DIR_PATH, f)) return;
   f.write(reinterpret_cast<const uint8_t*>(d.data()), d.size());
   f.close();
+  cached = std::move(d);
 }
 
 inline bool isBookFinished(const std::string& path) {
@@ -2327,6 +2335,7 @@ struct BookPace {
 // Folds one observation into the record. Returns minutes left, or -1 while
 // there is not enough data to say anything.
 inline int updateBookPace(BookPace& r, int pct, unsigned long nowMin) {
+  pct = std::clamp(pct, 0, 100);
   const int dp = pct - r.lastPct;
   if (dp < 0 || dp > 30 || nowMin < r.mark) {  // jumped around, or counter reset
     r.lastPct = pct;

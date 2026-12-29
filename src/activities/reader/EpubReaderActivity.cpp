@@ -2059,10 +2059,13 @@ void EpubReaderActivity::renderBook() {
         SETTINGS.screenMargin + statusBarHeight + UITheme::getInstance().getMetrics().statusBarVerticalMargin;
   } else {
     // statusBarOffsetY lowers the status line toward the edge; the text follows it down.
-    const int statusLane = SETTINGS.statusBarSpec().textLaneVisible(true)
+    const bool textLaneVisible = SETTINGS.statusBarSpec().textLaneVisible(true);
+    const int statusLane = textLaneVisible
                                ? std::max(0, statusBarHeight - UITheme::getStatusBarOffsetY(renderer))
                                : statusBarHeight;
-    orientedMarginBottom += SETTINGS.screenMargin + statusLane;
+    // Avoid stacking the full screenMargin on top of the status bar lane, which leaves an extra blank line above the footer.
+    const int bottomPad = textLaneVisible ? std::min<int>(SETTINGS.screenMargin, 6) : SETTINGS.screenMargin;
+    orientedMarginBottom += bottomPad + statusLane;
   }
 
   const uint16_t viewportWidth = renderer.getScreenWidth() - orientedMarginLeft - orientedMarginRight;
