@@ -49,6 +49,7 @@ inline constexpr char VOCAB_PREFS_PATH[] = "/.crosspoint/vocab_prefs.cfg";
 inline constexpr char VOCAB_HARD_TSV_PATH[] = "/Vocab/hard_words.tsv";
 inline constexpr char VOCAB_LAPSE_PATH[] = "/.crosspoint/vocab_lapses.tsv";
 inline constexpr char LAST_LIBRARY_DIR_PATH[] = "/.crosspoint/last_lib_dir.txt";
+inline constexpr char VOCAB_DECK_NAME_PATH[] = "/.crosspoint/vocab_deck.txt";
 inline constexpr char FINISHED_BOOKS_PATH[] = "/.crosspoint/finished_books.txt";
 inline constexpr uint32_t IDLE_CUTOFF_MS = 180000UL;  // 3 minutes idle guard
 
@@ -1517,6 +1518,75 @@ inline bool appendHardWordTsv(const std::string& word, const std::string& ipa,
   wf.write(reinterpret_cast<const uint8_t*>(existing.data()), existing.size());
   wf.close();
   return true;
+}
+
+inline std::string loadVocabDeckPath() {
+  HalFile f;
+  if (!Storage.openFileForRead("X4P", VOCAB_DECK_NAME_PATH, f)) return "";
+  char buf[256];
+  const int n = f.read(reinterpret_cast<uint8_t*>(buf), sizeof(buf) - 1);
+  f.close();
+  if (n <= 0) return "";
+  buf[n] = '\0';
+  return vocabTrim(std::string(buf));
+}
+
+inline void saveVocabDeckPath(const std::string& path) {
+  if (path.empty() || path.size() > 250) return;
+  HalFile f;
+  if (!Storage.openFileForWrite("X4P", VOCAB_DECK_NAME_PATH, f)) return;
+  f.write(reinterpret_cast<const uint8_t*>(path.data()), path.size());
+  f.close();
+}
+
+inline bool removeHardWordTsv(const std::string& word) {
+  const std::string w = vocabSanitizeTsvField(word);
+  if (w.empty()) return false;
+  HalFile rf;
+  if (!Storage.openFileForRead("X4P", VOCAB_HARD_TSV_PATH, rf)) return false;
+  std::string existing;
+  char chunk[512];
+  size_t total = 0;
+  while (total < 131072) {
+    const int n = rf.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
+    if (n <= 0) break;
+    existing.append(chunk, static_cast<size_t>(n));
+    total += static_cast<size_t>(n);
+  }
+  rf.close();
+  const std::string needle = w + "\t";
+  std::string out;
+  out.reserve(existing.size());
+  bool removed = false;
+  size_t pos = 0;
+  while (pos < existing.size()) {
+    size_t eol = existing.find('\n', pos);
+    const size_t next = (eol == std::string::npos) ? existing.size() : (eol + 1);
+    const size_t lineLen = (eol == std::string::npos) ? (existing.size() - pos) : (eol - pos);
+    if (lineLen >= needle.size() && existing.compare(pos, needle.size(), needle) == 0) {
+      removed = true;
+    } else {
+      out.append(existing, pos, next - pos);
+    }
+    pos = next;
+  }
+  if (!removed) return false;
+  HalFile wf;
+  if (!Storage.openFileForWrite("X4P", VOCAB_HARD_TSV_PATH, wf)) return false;
+  wf.write(reinterpret_cast<const uint8_t*>(out.data()), out.size());
+  wf.close();
+  return true;
+}
+
+inline void resetVocabLapse(const std::string& word) {
+  if (word.empty()) return;
+  loadVocabLapses();
+  auto& m = vocabLapseMap();
+  auto it = m.find(word);
+  if (it != m.end()) {
+    m.erase(it);
+    saveVocabLapses();
+  }
 }
 
 inline bool recordVocabForget(const std::string& word, const std::string& ipa,

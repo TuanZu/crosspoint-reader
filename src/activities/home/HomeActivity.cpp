@@ -1414,8 +1414,21 @@ void HomeActivity::loadZenixVocab() {
   static bool sDeckIdxRestored = false;
   if (!sDeckIdxRestored) {
     sDeckIdxRestored = true;
-    const size_t savedIdx = static_cast<size_t>(X4ProRuntime::vocabDeckIdxPref());
-    if (savedIdx < zenixDecks.size()) zenixDeckIdx = savedIdx;
+    const std::string savedPath = X4ProRuntime::loadVocabDeckPath();
+    bool matchedName = false;
+    if (!savedPath.empty()) {
+      for (size_t di = 0; di < zenixDecks.size(); ++di) {
+        if (zenixDecks[di] == savedPath) {
+          zenixDeckIdx = di;
+          matchedName = true;
+          break;
+        }
+      }
+    }
+    if (!matchedName) {
+      const size_t savedIdx = static_cast<size_t>(X4ProRuntime::vocabDeckIdxPref());
+      if (savedIdx < zenixDecks.size()) zenixDeckIdx = savedIdx;
+    }
   }
   if (zenixDeckIdx >= zenixDecks.size()) zenixDeckIdx = 0;
 
@@ -3633,6 +3646,7 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
       if (zenixDecks.size() > 1) {
         zenixDeckIdx = (zenixDeckIdx + 1) % zenixDecks.size();
         X4ProRuntime::setVocabDeckIdx(static_cast<uint8_t>(zenixDeckIdx));
+        X4ProRuntime::saveVocabDeckPath(zenixDecks[zenixDeckIdx]);
       } else {
         gZenixToast = zenixDecks.empty() ? "Chưa tìm thấy file .tsv trong /Vocab/" : "Chỉ có 1 bộ từ trong /Vocab/";
         gZenixToastUntilMs = millis() + 3000;
@@ -3701,6 +3715,25 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
       }
       X4ProRuntime::recordVocabReview(cc.word, kQuality[btnIdx]);
       haptic_feedback::touchAction();
+      if (btnIdx == 3 && !zenixDecks.empty() && zenixDeckIdx < zenixDecks.size() &&
+          zenixDecks[zenixDeckIdx] == X4ProRuntime::VOCAB_HARD_TSV_PATH) {
+        const std::string doneWord = cc.word;
+        if (X4ProRuntime::removeHardWordTsv(doneWord)) {
+          X4ProRuntime::resetVocabLapse(doneWord);
+          gZenixToast = std::string("Đã gỡ ") + doneWord + " khỏi Sổ từ khó";
+          gZenixToastUntilMs = millis() + 2500;
+          zenixCards.erase(zenixCards.begin() + static_cast<long>(cur));
+          if (zenixCards.empty()) {
+            zenixCardIdx = 0;
+            zenixView = ZenixView::Vocab;
+          } else {
+            zenixCardIdx = cur % zenixCards.size();
+          }
+          zenixCardBack = false;
+          requestUpdate();
+          return true;
+        }
+      }
       zenixCardIdx = (zenixCardIdx + 1) % zenixCards.size();
       zenixCardBack = false;
       requestUpdate();
