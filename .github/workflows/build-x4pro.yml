@@ -98,7 +98,9 @@ jobs:
           grep -q "cyclePomodoro" $A/home/HomeActivity.cpp
           grep -q "dark_sched.cfg" src/custom/x4pro_runtime.h
           grep -q "gX4ProStatusBarHidden" $A/reader/EpubReaderActivity.cpp
-          grep -q "paddingBottom + 10 +" src/components/themes/BaseTheme.cpp
+          grep -q "paddingBottom + 4 +" src/components/themes/BaseTheme.cpp
+          grep -q "const int adjStatusLane = statusLane;" $A/reader/EpubReaderActivity.cpp
+          grep -q "currentPageNextY + contentHeight > viewportHeight" lib/Epub/Epub/parsers/ChapterHtmlSlimParser.cpp
           grep -q '"WAKE"' $A/home/HomeActivity.cpp
           grep -q "estWpm" $A/home/HomeActivity.cpp
           grep -q "darkSchedEnabled" $A/reader/EpubReaderActivity.cpp
