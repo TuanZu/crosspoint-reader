@@ -1088,6 +1088,18 @@ void EpubReaderActivity::loop() {
     if (mappedInput.wasScreenTapped(touchX, touchY)) {
       if (!X4ProRuntime::state().touchLocked && touchY >= renderer.getScreenHeight() - 36) {
         gX4ProStatusBarHidden = !gX4ProStatusBarHidden;
+        // The usable viewport changes with the status bar. Preserve the current
+        // reading offset and rebuild this section with the new page height.
+        {
+          RenderLock lock;
+          if (section) {
+            rememberCurrentContentOffset();
+            cachedSpineIndex = currentSpineIndex;
+            cachedChapterTotalPageCount = section->pageCount;
+            nextPageNumber = section->currentPage;
+            section.reset();
+          }
+        }
         haptic_feedback::touchAction();
         requestUpdate();
         return;
@@ -2051,9 +2063,14 @@ void EpubReaderActivity::renderBook() {
   orientedMarginLeft += SETTINGS.screenMargin;
   orientedMarginRight += SETTINGS.screenMargin;
 
-  const uint8_t statusBarHeight = UITheme::getReaderStatusBarHeight();
+  const uint8_t statusBarHeight =
+      gX4ProStatusBarHidden ? 0 : UITheme::getReaderStatusBarHeight();
 
-  if (automaticPageTurnActive &&
+  if (gX4ProStatusBarHidden) {
+    // The hidden status bar contributes no layout lane; keep only the normal
+    // screen margin at the bottom of the EPUB viewport.
+    orientedMarginBottom += SETTINGS.screenMargin;
+  } else if (automaticPageTurnActive &&
       (statusBarHeight == 0 || statusBarHeight == UITheme::getInstance().getProgressBarHeight())) {
     orientedMarginBottom +=
         SETTINGS.screenMargin + statusBarHeight + UITheme::getInstance().getMetrics().statusBarVerticalMargin;

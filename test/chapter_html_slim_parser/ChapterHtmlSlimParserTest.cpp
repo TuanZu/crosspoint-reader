@@ -2243,6 +2243,21 @@ class ChapterWidowOrphanTest : public ChapterBlockDecorationTest {
   }
 };
 
+TEST_F(ChapterWidowOrphanTest, TrailingParagraphMarginDoesNotStrandNextLine) {
+  // Four 16px lines leave exactly one line in the 80px viewport. The 16px
+  // paragraph margin must not consume that final line when the next paragraph
+  // starts; it is discarded only because it alone prevents the line fitting.
+  open("p", nullptr);
+  text(words(13 * 4));
+  parser.currentTextBlock->getBlockStyle().marginBottom = 16;
+  close("p");
+  paragraph(13);
+  paragraph(13);  // force the full first page to be emitted
+
+  ASSERT_GE(pages.size(), 1u);
+  EXPECT_EQ(linesOnPage(0), 5u);
+}
+
 TEST_F(ChapterWidowOrphanTest, LoneFirstLineMovesToNextPage) {
   paragraph(13 * 4);  // four full lines
   paragraph(13 * 3);  // its first line would be alone at the page bottom

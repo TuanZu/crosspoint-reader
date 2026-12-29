@@ -52,6 +52,9 @@ class ChapterHtmlSlimParser {
   std::string rubyTextBuffer;
   std::unique_ptr<Page> currentPage = nullptr;
   int16_t currentPageNextY = 0;
+  // Trailing paragraph margin/extra spacing is provisional until the next line
+  // is placed; discard it at a page boundary when it alone would strand a line.
+  int16_t pendingTrailingPageSpacing = 0;
   int fontId;
   float lineCompression;
   bool extraParagraphSpacing;

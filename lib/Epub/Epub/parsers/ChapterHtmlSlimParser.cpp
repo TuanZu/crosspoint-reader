@@ -15,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <iterator>
+#include <limits>
 #include <new>
 
 #include "Epub.h"
@@ -488,6 +489,7 @@ void ChapterHtmlSlimParser::emitCurrentPage() {
   recentLineCount = 0;
   keepWithNextLines = 0;
   paragraphLinesOnPage = 0;
+  pendingTrailingPageSpacing = 0;
 }
 
 void ChapterHtmlSlimParser::noteContent(const int top, const int bottom) {
@@ -3294,12 +3296,15 @@ int ChapterHtmlSlimParser::prepareBlockFont(ParsedText& text, const float scale)
 }
 
 size_t ChapterHtmlSlimParser::linesToCarry(size_t& paragraphLines) const {
-  // All orphan/widow and keep-with-next line carry-over completely disabled.
+  // Orphan/widow carry-over disabled (orphans=1, widows=1) so paragraphs fill down to the bottom margin.
   paragraphLines = 0;
+  // A heading still moves with what follows when none of the next block would stay on this page.
+  const size_t carry = (keepWithNextLines > 0 && paragraphLinesOnPage == 0) ? keepWithNextLines : 0;
+  if (canCarry(carry)) return carry;
   return 0;
 }
 
-size_t ChapterHtmlSlimParser::keepWithNextCarry() const { return 0; }
+size_t ChapterHtmlSlimParser::keepWithNextCarry() const { return canCarry(keepWithNextLines) ? keepWithNextLines : 0; }
 
 // Only the page's trailing text lines move, and never everything on the page.
 bool ChapterHtmlSlimParser::canCarry(const size_t carry) const {
@@ -3401,11 +3406,28 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
     currentPageVisibleOffsetSet = false;
   }
 
-  if (currentPageNextY + lineHeight > viewportHeight) {
-    size_t paragraphLines = 0;
-    const size_t carry = linesToCarry(paragraphLines);
-    breakPageCarryingLines(carry, paragraphLines, visibleOffset);
-    if (stopRequested) return;
+  if (currentPageNextY + contentHeight > viewportHeight) {
+    // A paragraph's trailing margin (and the reader's optional extra paragraph
+    // gap) is not content. If that spacing alone prevents this next line from
+    // fitting, drop it at the page edge instead of leaving a visibly empty line
+    // at the bottom. Padding is deliberately excluded: it belongs to the box.
+    if (pendingTrailingPageSpacing > 0 &&
+        currentPageNextY - pendingTrailingPageSpacing + contentHeight <= viewportHeight) {
+      currentPageNextY = static_cast<int16_t>(currentPageNextY - pendingTrailingPageSpacing);
+    }
+    pendingTrailingPageSpacing = 0;
+
+    // Re-evaluate after dropping the provisional spacing. The next line may
+    // now fit on this page, which is the exact case this adjustment targets.
+    if (currentPageNextY + contentHeight > viewportHeight) {
+      size_t paragraphLines = 0;
+      const size_t carry = linesToCarry(paragraphLines);
+      breakPageCarryingLines(carry, paragraphLines, visibleOffset);
+      if (stopRequested) return;
+    }
+  } else {
+    // The following line fits with the normal paragraph spacing, so retain it.
+    pendingTrailingPageSpacing = 0;
   }
   setCurrentPageVisibleOffset(visibleOffset);
 
@@ -3502,17 +3524,25 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
 
     if (!paragraphEnd) return;
 
-    // Apply bottom spacing after the paragraph (stored in pixels)
+    // Apply bottom spacing after the paragraph (stored in pixels). Margin and
+    // optional reader spacing are provisional: if they alone block the next
+    // line, addLineToPage discards them at the page edge. Padding remains real
+    // box content and is never discarded by this optimization.
+    int trailingPageSpacing = 0;
     if (blockStyle.marginBottom > 0) {
       currentPageNextY += blockStyle.marginBottom;
+      trailingPageSpacing += blockStyle.marginBottom;
     }
     if (blockStyle.paddingBottom > 0) {
       currentPageNextY += blockStyle.paddingBottom;
     }
 
-    // Extra paragraph spacing if enabled (default behavior)
     if (extraParagraphSpacing) {
-      currentPageNextY += lineHeight / 2;
+      const int extraSpacing = lineHeight / 2;
+      currentPageNextY += extraSpacing;
+      trailingPageSpacing += extraSpacing;
     }
+    pendingTrailingPageSpacing = static_cast<int16_t>(std::min<int>(
+        trailingPageSpacing, std::numeric_limits<int16_t>::max()));
   }
 }
