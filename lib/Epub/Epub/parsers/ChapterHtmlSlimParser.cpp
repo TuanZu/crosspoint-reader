@@ -3294,22 +3294,11 @@ int ChapterHtmlSlimParser::prepareBlockFont(ParsedText& text, const float scale)
 }
 
 size_t ChapterHtmlSlimParser::linesToCarry(size_t& paragraphLines) const {
+  // Orphan/widow carry-over disabled (orphans=1, widows=1) so paragraphs fill down to the bottom margin.
   paragraphLines = 0;
-  if (layoutParagraph && !layoutParagraphHasDropCap) {
-    if (paragraphLinesOnPage == 1) {
-      paragraphLines = 1;  // the paragraph's first line would sit alone at the page bottom
-    } else if (paragraphLinesOnPage >= 2 && layoutParagraph->linesAfterCurrentLine() == 0) {
-      // The last line would open the next page alone; taking one line along must not
-      // leave an orphan behind.
-      paragraphLines = paragraphLinesOnPage >= 3 ? 1 : 2;
-    }
-  }
-  // A heading moves too when none of what follows it would stay on this page.
-  size_t carry = paragraphLines;
-  if (keepWithNextLines > 0 && paragraphLines == paragraphLinesOnPage) carry += keepWithNextLines;
+  // A heading still moves with what follows when none of the next block would stay on this page.
+  const size_t carry = (keepWithNextLines > 0 && paragraphLinesOnPage == 0) ? keepWithNextLines : 0;
   if (canCarry(carry)) return carry;
-  if (canCarry(paragraphLines)) return paragraphLines;
-  paragraphLines = 0;
   return 0;
 }
 
