@@ -48,23 +48,23 @@ static_assert(ITEM_ENUM_COUNT == AboutActivity::ITEM_COUNT, "About rows and ITEM
 // these screenshots across every device language, so the labels must be
 // identical on every unit.
 const char* const menuNames[AboutActivity::ITEM_COUNT] = {
-    "Device",
-    "Firmware",
-    "Chip",
-    "Flash",
-    "SD Size",
-    "SD Used",
-    "SD Free",
-    "Display Controller",
+    "Thiết bị",
+    "Phần mềm",
+    "Vi xử lý",
+    "Bộ nhớ flash",
+    "Dung lượng thẻ",
+    "Thẻ đã dùng",
+    "Thẻ còn trống",
+    "Chip màn hình",
 #if FREEINK_DEVICE_PICCO
-    "Display Panel",
+    "Tấm nền",
 #endif
-    "Resolution",
-    "Touch",
-    "Frontlight",
-    "RTC",
-    "Tilt Sensor (IMU)",
-    "MAC Address",
+    "Độ phân giải",
+    "Cảm ứng",
+    "Đèn nền",
+    "Đồng hồ thực",
+    "Cảm biến nghiêng",
+    "Địa chỉ MAC",
 #if FREEINK_DEVICE_EEGO_A4
     "UID",
 #endif
@@ -133,7 +133,7 @@ const char* touchControllerName(const BoardConfig::TouchController c) {
 AboutActivity::AboutActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
     : UiListActivity("About", renderer, mappedInput) {}
 
-const char* AboutActivity::headerTitle() const { return "About"; }
+const char* AboutActivity::headerTitle() const { return "Giới thiệu"; }
 
 void AboutActivity::onEnter() {
   UiListActivity::onEnter();
@@ -154,7 +154,7 @@ void AboutActivity::onEnter() {
     snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(uid));
     rowValues_[ITEM_UID] = buf;
   } else {
-    rowValues_[ITEM_UID] = "Error.";
+    rowValues_[ITEM_UID] = "Lỗi";
   }
 #endif
   rowValues_[ITEM_FIRMWARE] = CROSSPOINT_VERSION;
@@ -169,16 +169,16 @@ void AboutActivity::onEnter() {
       liveController ? liveController : displayControllerName(BoardConfig::ACTIVE.displayController);
 #if FREEINK_DEVICE_PICCO
   const char* panel = display.panelName();
-  rowValues_[ITEM_PANEL] = panel ? panel : "Unknown";
+  rowValues_[ITEM_PANEL] = panel ? panel : "Không rõ";
 #endif
   snprintf(buf, sizeof(buf), "%ux%u", static_cast<unsigned>(BoardConfig::ACTIVE.displayWidth),
            static_cast<unsigned>(BoardConfig::ACTIVE.displayHeight));
   rowValues_[ITEM_RESOLUTION] = buf;
   const char* touch = touchControllerName(BoardConfig::ACTIVE.touch.controller);
-  rowValues_[ITEM_TOUCH] = touch ? touch : "No";
-  rowValues_[ITEM_FRONTLIGHT] = Frontlight.present() ? "Yes" : "No";
-  rowValues_[ITEM_RTC] = halClock.isAvailable() ? "Yes" : "No";
-  rowValues_[ITEM_IMU] = halTiltSensor.isAvailable() ? "Yes" : "No";
+  rowValues_[ITEM_TOUCH] = touch ? touch : "Không";
+  rowValues_[ITEM_FRONTLIGHT] = Frontlight.present() ? "Có" : "Không";
+  rowValues_[ITEM_RTC] = halClock.isAvailable() ? "Có" : "Không";
+  rowValues_[ITEM_IMU] = halTiltSensor.isAvailable() ? "Có" : "Không";
   uint8_t mac[6] = {0};
   esp_read_mac(mac, ESP_MAC_WIFI_STA);
   snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
@@ -198,7 +198,7 @@ void AboutActivity::onEnter() {
     rowValues_[ITEM_SD_USED] = formatBytes(sdUsed);
     rowValues_[ITEM_SD_FREE] = formatBytes(sdUsed <= sdTotal ? sdTotal - sdUsed : 0);
   } else {
-    rowValues_[ITEM_SD_USED] = rowValues_[ITEM_SD_FREE] = "Error.";
+    rowValues_[ITEM_SD_USED] = rowValues_[ITEM_SD_FREE] = "Lỗi";
   }
 }
 

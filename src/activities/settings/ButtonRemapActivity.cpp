@@ -237,5 +237,5 @@ const char* ButtonRemapActivity::getHardwareName(const uint8_t buttonIndex) cons
       return I18N.get(names[i]);
     }
   }
-  return "Unknown";
+  return "Không rõ";
 }

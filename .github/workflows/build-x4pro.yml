@@ -69,6 +69,9 @@ jobs:
           overlay lib/EpdFont/builtinFonts/ubuntu_10_bold.h lib/EpdFont/builtinFonts/ubuntu_10_bold.h
           overlay lib/EpdFont/builtinFonts/ubuntu_12_regular.h lib/EpdFont/builtinFonts/ubuntu_12_regular.h
           overlay lib/EpdFont/builtinFonts/ubuntu_12_bold.h lib/EpdFont/builtinFonts/ubuntu_12_bold.h
+          overlay $A/settings/AboutActivity.cpp $A/settings/AboutActivity.cpp
+          overlay $A/settings/FontDownloadActivity.cpp $A/settings/FontDownloadActivity.cpp
+          overlay $A/settings/ButtonRemapActivity.cpp $A/settings/ButtonRemapActivity.cpp
           overlay $A/settings/SettingsActivity.cpp $A/settings/SettingsActivity.cpp
           overlay $A/home/HomeActivity.cpp $A/home/HomeActivity.cpp
           overlay $A/library/LibraryListActivity.h $A/library/LibraryListActivity.h

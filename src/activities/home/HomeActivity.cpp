@@ -837,16 +837,26 @@ static inline std::string sanitizeZenixIpa(const std::string& raw) {
 // returns the thumbnail height at which the whole cover fits the frame width; otherwise 0.
 static int zenixWideFitHeight(const std::string& coverPath, const int w, const int h) {
   const std::string exact = UITheme::getCoverThumbPath(coverPath, h - 2);
+  // Asked for every cover on every redraw: remember the answer instead of reopening the file.
+  static std::unordered_map<std::string, int> cache;
+  const std::string key = exact + '|' + std::to_string(w);
+  const auto hit = cache.find(key);
+  if (hit != cache.end()) return hit->second;
   if (!Storage.exists(exact.c_str())) return 0;
   HalFile f;
   if (!Storage.openFileForRead("HOME", exact.c_str(), f)) return 0;
   Bitmap bmp(f);
   int fitH = 0;
   // More than 15% wider than the frame counts as wide
-  if (bmp.parseHeaders() == BmpReaderError::Ok && bmp.getWidth() * 100 > (w - 2) * 115) {
+  const bool parsed = bmp.parseHeaders() == BmpReaderError::Ok;
+  if (parsed && bmp.getWidth() * 100 > (w - 2) * 115) {
     fitH = (w - 2) * bmp.getHeight() / bmp.getWidth();
   }
   f.close();
+  if (parsed) {
+    if (cache.size() >= 64) cache.clear();
+    cache[key] = fitH;
+  }
   return fitH;
 }
 
@@ -1007,7 +1017,7 @@ void HomeActivity::render(RenderLock&&) {
     const bool clockTick = gZenixClockTick;
     gZenixClockTick = false;
     const bool forceClean = (cleanInitialRefresh && !firstRenderDone) ||
-                            (clockTick ? sZenixClockTickCount >= 30 : sZenixFastRefreshCount >= 6);
+                            (clockTick ? sZenixClockTickCount >= 30 : sZenixFastRefreshCount >= 12);
     renderer.displayBuffer(forceClean ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
     if (forceClean) {
       sZenixFastRefreshCount = 0;

@@ -718,10 +718,10 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
 #if CROSSPOINT_DESSEN_APPS
   if (setting.action == SettingAction::HomeApp) {
     const std::string p = SETTINGS.customHomeApp;
-    if (p.empty()) return "Default";
+    if (p.empty()) return tr(STR_DEFAULT_VALUE);
     const size_t slash = p.find_last_of('/');  // ".../plugins/<name>/app.bin" -> <name>
     const size_t prev = slash == std::string::npos ? std::string::npos : p.find_last_of('/', slash - 1);
-    return (slash != std::string::npos && prev != std::string::npos) ? p.substr(prev + 1, slash - prev - 1) : "Custom";
+    return (slash != std::string::npos && prev != std::string::npos) ? p.substr(prev + 1, slash - prev - 1) : "Tùy chỉnh";
   }
 #endif
   if (setting.type == SettingType::ENUM && setting.valuePtr != nullptr) {
