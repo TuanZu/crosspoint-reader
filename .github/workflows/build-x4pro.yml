@@ -76,6 +76,7 @@ jobs:
           overlay $A/boot_sleep/SleepActivity.cpp $A/boot_sleep/SleepActivity.cpp
           overlay $A/reader/EpubReaderActivity.cpp $A/reader/EpubReaderActivity.cpp
           overlay $A/reader/DictionaryDefinitionActivity.cpp $A/reader/DictionaryDefinitionActivity.cpp
+          overlay lib/I18n/translations/vietnamese.yaml lib/I18n/translations/vietnamese.yaml
           overlay lib/LibraryIndex/LibraryBuilder.cpp lib/LibraryIndex/LibraryBuilder.cpp
           overlay lib/Epub/Epub/parsers/ChapterHtmlSlimParser.h lib/Epub/Epub/parsers/ChapterHtmlSlimParser.h
           overlay lib/Epub/Epub/parsers/ChapterHtmlSlimParser.cpp lib/Epub/Epub/parsers/ChapterHtmlSlimParser.cpp
