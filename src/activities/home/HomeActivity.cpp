@@ -2584,6 +2584,31 @@ static void drawZenixWrappedLines(const GfxRenderer& renderer, const int fontId,
   }
 }
 
+namespace {
+struct ZenixFit {
+  int fontId = 0;
+  int lineH = 0;
+  std::vector<std::string> lines;
+  int height() const { return static_cast<int>(lines.size()) * lineH; }
+};
+}  // namespace
+
+// Wraps a phrase into maxW x maxH, stepping down to smaller fonts until all of it fits.
+// The last font is used even if the text still has to be cut.
+static ZenixFit fitZenixText(const GfxRenderer& renderer, std::initializer_list<int> fonts, const std::string& text,
+                             const int maxW, const int maxH, const EpdFontFamily::Style style) {
+  ZenixFit fit;
+  for (const int fontId : fonts) {
+    fit.fontId = fontId;
+    fit.lineH = zenixLineH(renderer, fontId) + 2;
+    const int room = std::max(1, maxH / fit.lineH);
+    fit.lines = renderer.wrappedText(fontId, text.c_str(), maxW, room + 1, style);
+    if (static_cast<int>(fit.lines.size()) <= room) return fit;
+  }
+  fit.lines = renderer.wrappedText(fit.fontId, text.c_str(), maxW, std::max(1, maxH / fit.lineH), style);
+  return fit;
+}
+
 static void formatZenixHours(char* buf, size_t n, uint32_t mins) {
   if (mins >= 60) {
     snprintf(buf, n, "%luh%02lu", static_cast<unsigned long>(mins / 60), static_cast<unsigned long>(mins % 60));
@@ -2901,24 +2926,31 @@ void HomeActivity::renderZenixFlashcard() {
   const std::string ipaDisp = validIpa ? sanitizeZenixIpa(card.ipa) : std::string();
   if (!zenixCardBack) {
     const std::string frontIpa = X4ProRuntime::vocabHideIpa() ? std::string() : ipaDisp;
-    const int totalH = frontIpa.empty() ? lh18 : (lh18 + 8 + lh12);
-    const int wy = 98 + (cardH - totalH) / 2;
-    const std::string wShort =
-        renderer.truncatedText(NOTOSANS_18_FONT_ID, card.word.c_str(), w - 80, EpdFontFamily::BOLD);
-    renderer.drawCenteredText(NOTOSANS_18_FONT_ID, wy, wShort.c_str(), true, EpdFontFamily::BOLD);
+    const int ipaH = frontIpa.empty() ? 0 : (8 + lh12);
+    // Leave room for the hint line at the bottom of the card.
+    const ZenixFit word = fitZenixText(renderer, {NOTOSANS_18_FONT_ID, NOTOSANS_14_FONT_ID, UI_12_FONT_ID}, card.word,
+                                       w - 80, cardH - 2 * (lh12 + 36) - ipaH, EpdFontFamily::BOLD);
+    int wy = 98 + (cardH - word.height() - ipaH) / 2;
+    for (const auto& line : word.lines) {
+      renderer.drawCenteredText(word.fontId, wy, line.c_str(), true, EpdFontFamily::BOLD);
+      wy += word.lineH;
+    }
     if (!frontIpa.empty()) {
       const std::string iShort = renderer.truncatedText(UI_12_FONT_ID, frontIpa.c_str(), w - 80);
-      renderer.drawCenteredText(UI_12_FONT_ID, wy + lh18 + 8, iShort.c_str(), true);
+      renderer.drawCenteredText(UI_12_FONT_ID, wy + 8, iShort.c_str(), true);
     }
     renderer.drawCenteredText(UI_12_FONT_ID, 98 + cardH - lh12 - 20, "Chạm vào thẻ để xem nghĩa", true);
     return;
   }
 
   int cy = 122;
-  const std::string backWord =
-      renderer.truncatedText(NOTOSANS_18_FONT_ID, card.word.c_str(), w - 88, EpdFontFamily::BOLD);
-  renderer.drawText(NOTOSANS_18_FONT_ID, 44, cy, backWord.c_str(), true, EpdFontFamily::BOLD);
-  cy += lh18 + 6;
+  const ZenixFit backWord = fitZenixText(renderer, {NOTOSANS_18_FONT_ID, NOTOSANS_14_FONT_ID, UI_12_FONT_ID}, card.word,
+                                         w - 88, 170, EpdFontFamily::BOLD);
+  for (const auto& line : backWord.lines) {
+    renderer.drawText(backWord.fontId, 44, cy, line.c_str(), true, EpdFontFamily::BOLD);
+    cy += backWord.lineH;
+  }
+  cy += 6;
   if (!ipaDisp.empty()) {
     const std::string iShort = renderer.truncatedText(UI_12_FONT_ID, ipaDisp.c_str(), w - 88);
     renderer.drawText(UI_12_FONT_ID, 44, cy, iShort.c_str(), true);
@@ -2926,15 +2958,25 @@ void HomeActivity::renderZenixFlashcard() {
   }
   renderer.drawLine(44, cy, w - 44, cy, true);
   cy += 16;
-  drawZenixWrappedLines(renderer, UI_12_FONT_ID, 44, cy, w - 88, card.meaning, 6, EpdFontFamily::BOLD);
+  // The answer gets whatever is left of the card; Han-Viet and the example keep room only if they exist.
+  const int cardBottom = 98 + cardH - 12;
+  const int reserved = (card.hanviet.empty() ? 0 : lh12 + 10) + (card.example.empty() ? 0 : 2 * (lh12 + 2) + 10);
+  const ZenixFit meaning = fitZenixText(renderer, {UI_12_FONT_ID, UI_10_FONT_ID}, card.meaning, w - 88,
+                                        cardBottom - cy - reserved, EpdFontFamily::BOLD);
+  for (const auto& line : meaning.lines) {
+    renderer.drawText(meaning.fontId, 44, cy, line.c_str(), true, EpdFontFamily::BOLD);
+    cy += meaning.lineH;
+  }
   cy += 10;
   if (!card.hanviet.empty()) {
+    const int room = std::min(2, (cardBottom - cy) / (lh12 + 2));
     std::string hvLine = std::string("Hán Việt: ") + card.hanviet;
-    drawZenixWrappedLines(renderer, UI_12_FONT_ID, 44, cy, w - 88, hvLine, 2, EpdFontFamily::BOLD);
+    drawZenixWrappedLines(renderer, UI_12_FONT_ID, 44, cy, w - 88, hvLine, room, EpdFontFamily::BOLD);
     cy += 8;
   }
   if (!card.example.empty()) {
-    drawZenixWrappedLines(renderer, UI_12_FONT_ID, 44, cy, w - 88, card.example, 4, EpdFontFamily::REGULAR);
+    const int room = std::min(4, (cardBottom - cy) / (lh12 + 2));
+    drawZenixWrappedLines(renderer, UI_12_FONT_ID, 44, cy, w - 88, card.example, room, EpdFontFamily::REGULAR);
   }
 
   const char* rLbl[4] = {"Quên", "Khó", "Nhớ", "Dễ"};
@@ -3037,13 +3079,17 @@ void HomeActivity::renderZenixQuiz() {
     const bool validIpa = !card.ipa.empty() && (card.ipa.front() == '/' || card.ipa.front() == '[');
     const std::string ipaDisp =
         (validIpa && !X4ProRuntime::vocabHideIpa()) ? sanitizeZenixIpa(card.ipa) : std::string();
-    const int topH = ipaDisp.empty() ? lh18 : (lh18 + 8 + lh12);
-    const int wy = 102 + (178 - topH) / 2;
-    const std::string quizWord =
-        renderer.truncatedText(NOTOSANS_18_FONT_ID, card.word.c_str(), w - 80, EpdFontFamily::BOLD);
-    renderer.drawCenteredText(NOTOSANS_18_FONT_ID, wy, quizWord.c_str(), true, EpdFontFamily::BOLD);
+    const int ipaH = ipaDisp.empty() ? 0 : (8 + lh12);
+    const ZenixFit word =
+        fitZenixText(renderer, {NOTOSANS_18_FONT_ID, NOTOSANS_14_FONT_ID, UI_12_FONT_ID, UI_10_FONT_ID}, card.word,
+                     w - 80, 162 - ipaH, EpdFontFamily::BOLD);
+    int wy = 102 + (178 - word.height() - ipaH) / 2;
+    for (const auto& line : word.lines) {
+      renderer.drawCenteredText(word.fontId, wy, line.c_str(), true, EpdFontFamily::BOLD);
+      wy += word.lineH;
+    }
     if (!ipaDisp.empty()) {
-      renderer.drawCenteredText(UI_12_FONT_ID, wy + lh18 + 8, ipaDisp.c_str(), true);
+      renderer.drawCenteredText(UI_12_FONT_ID, wy + 8, ipaDisp.c_str(), true);
     }
   }
 
@@ -3080,9 +3126,13 @@ void HomeActivity::renderZenixQuiz() {
       renderer.drawText(UI_12_FONT_ID, 40, ty, optText.c_str(), !filledBlack,
                         (filledBlack || isPicked) ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
     } else {
-      int ty = oy + std::max(8, (oh - lh10 * 2) / 2);
-      drawZenixWrappedLines(renderer, UI_10_FONT_ID, 40, ty, optMaxW, optText, 2,
-                            (filledBlack || isPicked) ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR, !filledBlack);
+      const auto optStyle = (filledBlack || isPicked) ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+      const ZenixFit fit = fitZenixText(renderer, {UI_10_FONT_ID, SMALL_FONT_ID}, optText, optMaxW, oh - 4, optStyle);
+      int ty = oy + (oh - fit.height()) / 2;
+      for (const auto& line : fit.lines) {
+        renderer.drawText(fit.fontId, 40, ty, line.c_str(), !filledBlack, optStyle);
+        ty += fit.lineH;
+      }
     }
   }
 

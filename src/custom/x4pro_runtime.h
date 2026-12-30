@@ -814,8 +814,8 @@ inline std::string cleanVocabMeaning(const std::string& word, const std::string&
     }
     s = out;
   }
-  if (s.size() > 300) {
-    size_t n = 300;
+  if (s.size() > 600) {
+    size_t n = 600;
     while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;
     s.resize(n);
     s += "...";
