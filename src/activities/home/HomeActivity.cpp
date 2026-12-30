@@ -634,9 +634,10 @@ void HomeActivity::loop() {
         const int h = renderer.getScreenHeight();
         int targetIdx = -1;
         std::string favPath, favTitle;
-        if (ty >= 96 && ty <= 332 && hasContinueReading && !recentBooks.empty()) {
+        const ZenixHomeLayout lay = zenixHomeLayout();
+        if (ty >= 96 && ty < 96 + lay.heroH && hasContinueReading && !recentBooks.empty()) {
           targetIdx = 0;
-        } else if (ty > 370 && ty <= 532) {
+        } else if (ty > lay.recY + 32 && ty <= lay.recY + 192) {
           const int idx = std::clamp((tx - 16) / ((w - 32) / 4), 0, 3);
           if (!zenixFavTab) {
             if (static_cast<size_t>(idx) < recentBooks.size()) targetIdx = idx;
@@ -647,7 +648,7 @@ void HomeActivity::loop() {
               favTitle = favs[idx].title;
             }
           }
-        } else if (ty >= 572 && ty <= 737) {
+        } else if (X4ProRuntime::state().homeSuggest && ty >= 572 && ty <= 737) {
           const int col = (tx < w / 2) ? 0 : 1;
           if (!gZenixPickPath[col].empty()) {
             favPath = gZenixPickPath[col];
@@ -999,20 +1000,21 @@ void HomeActivity::render(RenderLock&&) {
       for (int i = 0; i < 3; ++i) addTarget(gZenixBookMenuX + 6, gZenixBookMenuY + 48 + i * 52 + 3, 284, 46);
     } else if (zenixMoreOpen && (zenixView == ZenixView::Dashboard || zenixView == ZenixView::Vocab)) {
       gZenixTargetMode = 1;
-      for (int i = 0; i < 7; ++i) addTarget(pageWidth - 350 + 6, pageHeight - 78 - 416 + 12 + i * 56 + 3, 324, 50);
+      for (int i = 0; i < 10; ++i) addTarget(pageWidth - 350 + 6, pageHeight - 66 - 544 + 12 + i * 52 + 1, 324, 50);
     } else if (zenixView == ZenixView::Dashboard && !gZenixDictHistOpen) {
       gZenixTargetMode = 0;
-      if (hasContinueReading && !recentBooks.empty()) addTarget(16, 96, pageWidth - 32, 236);
+      const ZenixHomeLayout lay = zenixHomeLayout();
+      if (hasContinueReading && !recentBooks.empty()) addTarget(16, 96, pageWidth - 32, lay.heroH);
       const int lh = zenixLineH(renderer, UI_10_FONT_ID);
       const int recW = renderer.getTextWidth(UI_10_FONT_ID, "GẦN ĐÂY", EpdFontFamily::BOLD);
-      addTarget(12, 337, recW + 8, lh + 6);
-      addTarget(16 + recW + 18, 337, renderer.getTextWidth(UI_10_FONT_ID, "YÊU THÍCH", EpdFontFamily::BOLD) + 21,
-                lh + 6);
-      addTarget(pageWidth - 130, 337, 118, lh + 6);
+      addTarget(12, lay.recY - 3, recW + 8, lh + 6);
+      addTarget(16 + recW + 18, lay.recY - 3,
+                renderer.getTextWidth(UI_10_FONT_ID, "YÊU THÍCH", EpdFontFamily::BOLD) + 21, lh + 6);
+      addTarget(pageWidth - 130, lay.recY - 3, 118, lh + 6);
       int shown = 0;
       const size_t shelfCount = zenixFavTab ? buildZenixFavShelf().size() : recentBooks.size();
       for (size_t i = 0; i < shelfCount && shown < 4; ++i) {
-        addTarget(16 + shown * (104 + (pageWidth - 32 - 416) / 3), 340 + lh + 8, 104, 156);
+        addTarget(16 + shown * (104 + (pageWidth - 32 - 416) / 3), lay.recY + lh + 8, 104, 156);
         ++shown;
       }
       const int sugW = (pageWidth - 44) / 2;
@@ -1063,7 +1065,7 @@ void HomeActivity::render(RenderLock&&) {
       if (hasContinueReading && !recentBooks.empty()) {
         // Work on a copy: if this size fails, the card keeps the 196px cover as a fallback
         RecentBook hero = recentBooks[0];
-        makeCover(hero, 144, 216);
+        makeCover(hero, zenixHomeLayout().covW, zenixHomeLayout().covH);
         if (!hero.coverBmpPath.empty() && recentBooks[0].coverBmpPath != hero.coverBmpPath) {
           recentBooks[0].coverBmpPath = hero.coverBmpPath;
           needsRedraw = true;
@@ -1080,7 +1082,7 @@ void HomeActivity::render(RenderLock&&) {
         }
       }
       for (auto& pick : gZenixPickCache) {
-        if (!pick.ok) continue;
+        if (!pick.ok || !X4ProRuntime::state().homeSuggest) continue;
         RecentBook book;
         book.path = pick.path;
         book.coverBmpPath = pick.coverBmpPath;
@@ -1832,7 +1834,21 @@ static void drawZenixHugeClock(const GfxRenderer& renderer, const int x, const i
   }
 }
 
+namespace {
+// Dashboard positions shared by drawing, touch, button focus and cover loading. Hiding the
+// suggestions gives their room to the "now reading" card and moves the shelf down.
+struct ZenixHomeLayout {
+  int heroH, covW, covH, recY;
+};
+ZenixHomeLayout zenixHomeLayout() {
+  X4ProRuntime::loadConfigs();
+  if (X4ProRuntime::state().homeSuggest) return {236, 144, 216, 340};
+  return {320, 200, 300, 460};
+}
+}  // namespace
+
 void HomeActivity::renderZenixDashboard() {
+  X4ProRuntime::loadConfigs();
   const int w = renderer.getScreenWidth();
 
   // 1) Top strip: CrossPoint + battery % (Pomodoro pill sits inline right of weather)
@@ -1857,7 +1873,7 @@ void HomeActivity::renderZenixDashboard() {
   int pomoAnchorX = 202;
   {
     X4ProRuntime::CachedWeather hw;
-    if (X4ProRuntime::loadCachedWeather(hw) && hw.valid && hw.temp[0] != '\0') {
+    if (X4ProRuntime::state().homeWeather && X4ProRuntime::loadCachedWeather(hw) && hw.valid && hw.temp[0] != '\0') {
       const int wx = 202, wy = 52;
       bool isNightWx = false;
       if (X4ProRuntime::isRtcValid(nowSec)) {
@@ -1960,10 +1976,11 @@ void HomeActivity::renderZenixDashboard() {
   }
 
   // 3) Hero "ĐANG ĐỌC" card
-  const int cardX = 16, cardY = 96, cardW = w - 32, cardH = 236;
+  const ZenixHomeLayout lay = zenixHomeLayout();
+  const int cardX = 16, cardY = 96, cardW = w - 32, cardH = lay.heroH;
   renderer.drawRoundedRect(cardX, cardY, cardW, cardH, 1, 14, true);
 
-  const int covW = 144, covH = 216;
+  const int covW = lay.covW, covH = lay.covH;
   const int covX = cardX + 12, covY = cardY + (cardH - covH) / 2;
   // recentBooks is topped up from the library, so it can be non-empty with nothing read yet.
   if (hasContinueReading && !recentBooks.empty()) {
@@ -1985,7 +2002,8 @@ void HomeActivity::renderZenixDashboard() {
     drawZenixHeartToggle(renderer, cardX + cardW - 36, cardY + 12, X4ProRuntime::isFavoriteBook(cur.path));
     ty += lh10 - 4;  // tight enough for a two-line title plus the author
     (void)lh16;
-    drawZenixWrappedLines(renderer, UI_12_FONT_ID, tx, ty, tw, cur.title, 2, EpdFontFamily::BOLD);
+    drawZenixWrappedLines(renderer, UI_12_FONT_ID, tx, ty, tw, cur.title, X4ProRuntime::state().homeSuggest ? 2 : 4,
+                          EpdFontFamily::BOLD);
     ty += 2;
     const int lhAuth = zenixLineH(renderer, UI_10_FONT_ID);
     if (!cur.author.empty() && ty + lhAuth <= barY - 4) {
@@ -2021,7 +2039,7 @@ void HomeActivity::renderZenixDashboard() {
   }
 
   // 4) "GẦN ĐÂY" | "♥ YÊU THÍCH" toggle + "Xem tất cả >"
-  const int recY = 340;
+  const int recY = lay.recY;
   const int lh12 = zenixLineH(renderer, UI_10_FONT_ID);
   const char* tabRec = "GẦN ĐÂY";
   const char* tabFav = "YÊU THÍCH";
@@ -2071,6 +2089,15 @@ void HomeActivity::renderZenixDashboard() {
       const int mlh = zenixLineH(renderer, UI_12_FONT_ID);
       renderer.drawCenteredText(UI_12_FONT_ID, shelfY + (slotH - mlh) / 2, msg, true);
     }
+  }
+
+  if (!X4ProRuntime::state().homeSuggest) {
+    for (int i = 0; i < 2; ++i) {
+      gZenixPickPath[i].clear();
+      gZenixPickTitle[i].clear();
+    }
+    renderZenixBottomBar();
+    return;
   }
 
   // 5) "NÊN ĐỌC" 2-column suggestion cards (Stats & Vocab live on Lock/Sleep screen + Bottom bar)
@@ -3306,7 +3333,8 @@ void HomeActivity::renderZenixRecentFav() {
 void HomeActivity::renderZenixMorePopup() {
   const int w = renderer.getScreenWidth();
   const int h = renderer.getScreenHeight();
-  const int pw = 336, ph = 440;
+  X4ProRuntime::loadConfigs();
+  const int pw = 336, ph = 544;
   const int px = w - pw - 14, py = h - 66 - ph;
   const auto& st = X4ProRuntime::state();
   renderer.fillRoundedRect(px + 3, py + 3, pw, ph, 14, Color::Black);
@@ -3316,18 +3344,20 @@ void HomeActivity::renderZenixMorePopup() {
   const std::string pomoItem = std::string("Pomodoro: ") + X4ProRuntime::pomodoroValueLabel();
   const std::string quoteItem =
       std::string("Trích dẫn: ") + X4ProRuntime::quoteSourceModeLabel(X4ProRuntime::loadQuoteSourceMode());
-  const char* items[8] = {"Truyền tệp",
-                          "Lịch sử tra từ",
-                          pomoItem.c_str(),
-                          quoteItem.c_str(),
-                          "Cập nhật thời tiết",
-                          "Sao lưu / Khôi phục",
-                          gZenixLyraArmed ? "Chạm lần nữa - Lyra" : "Về giao diện Lyra",
-                          "Cài đặt"};
+  const char* items[10] = {"Truyền tệp",
+                           "Lịch sử tra từ",
+                           pomoItem.c_str(),
+                           quoteItem.c_str(),
+                           "Cập nhật thời tiết",
+                           "Sao lưu / Khôi phục",
+                           gZenixLyraArmed ? "Chạm lần nữa - Lyra" : "Về giao diện Lyra",
+                           "Cài đặt",
+                           st.homeWeather ? "Thời tiết: Bật" : "Thời tiết: Tắt",
+                           st.homeSuggest ? "Gợi ý Nên đọc: Bật" : "Gợi ý Nên đọc: Tắt"};
   const int rowH = 52;
   const int lh12 = zenixLineH(renderer, UI_12_FONT_ID);
   const int textOffY = (rowH - lh12) / 2;
-  for (int i = 0; i < 8; ++i) {
+  for (int i = 0; i < 10; ++i) {
     const int iy = py + 12 + i * rowH;
     if (i > 0) renderer.drawLine(px + 42, iy, px + pw - 16, iy, true);
 
@@ -3386,6 +3416,11 @@ void HomeActivity::renderZenixMorePopup() {
         renderer.fillRect(ix + 4, icy + 2, 3, 5, true);
         renderer.drawLine(ix + 1, icy + 10, ix + 13, icy + 10, true);
         renderer.fillRect(ix + 9, icy + 8, 3, 5, true);
+        break;
+      case 8:  // On/off boxes for the Home blocks
+      case 9:
+        renderer.drawRoundedRect(ix + 1, icy + 1, 12, 12, 1, 2, true);
+        if (i == 8 ? st.homeWeather : st.homeSuggest) renderer.fillRect(ix + 4, icy + 4, 6, 6, true);
         break;
       default:
         break;
@@ -3464,9 +3499,9 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
     return true;
   }
   if (zenixMoreOpen) {
-    const int pw = 336, ph = 440;
+    const int pw = 336, ph = 544;
     const int px = w - pw - 14, py = h - 66 - ph;
-    if (tx >= px && tx <= px + pw && ty >= py + 12 && ty < py + 12 + 8 * 52) {
+    if (tx >= px && tx <= px + pw && ty >= py + 12 && ty < py + 12 + 10 * 52) {
       const int row = (ty - (py + 12)) / 52;
       zenixMoreOpen = false;
       haptic_feedback::touchAction();
@@ -3519,6 +3554,20 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
         case 7:
           onSettingsOpen();
           return true;
+        case 8:
+        case 9: {
+          {
+            RenderLock lock;  // the render task reads these while drawing
+            auto& st = X4ProRuntime::state();
+            if (row == 8)
+              st.homeWeather = !st.homeWeather;
+            else
+              st.homeSuggest = !st.homeSuggest;
+            X4ProRuntime::saveHomeUiCfg();
+          }
+          requestUpdate();
+          return true;
+        }
         default:
           break;
       }
@@ -3846,7 +3895,9 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
   }
 
   if (zenixView == ZenixView::Dashboard) {
-    if (ty >= 98 && ty <= 326 && hasContinueReading && !recentBooks.empty()) {
+    const ZenixHomeLayout lay = zenixHomeLayout();
+    const bool suggest = X4ProRuntime::state().homeSuggest;
+    if (ty >= 98 && ty < 96 + lay.heroH - 5 && hasContinueReading && !recentBooks.empty()) {
       haptic_feedback::touchAction();
       if (tx >= w - 68 && ty <= 136) {
         const bool added = X4ProRuntime::toggleFavoriteBook(recentBooks[0].path);
@@ -3860,7 +3911,7 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
       return true;
     }
     // GẦN ĐÂY / YÊU THÍCH / Xem tất cả > header row
-    if (ty >= 334 && ty <= 370) {
+    if (ty >= lay.recY - 13 && ty <= lay.recY + 32) {
       haptic_feedback::touchAction();
       const int recW = renderer.getTextWidth(UI_10_FONT_ID, "GẦN ĐÂY", EpdFontFamily::BOLD);
       if (tx >= w - 150) {
@@ -3878,7 +3929,7 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
       return true;
     }
     // 4-cover recent / favorites shelf
-    if (ty >= 371 && ty <= 532) {
+    if (ty > lay.recY + 32 && ty <= lay.recY + 192) {
       const int idx = std::clamp((tx - 16) / ((w - 32) / 4), 0, 3);
       if (!zenixFavTab) {
         if (static_cast<size_t>(idx) < recentBooks.size()) {
@@ -3896,20 +3947,20 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
       }
     }
     // "NÊN ĐỌC" header / refresh icon -> shuffle 2 fresh suggestions
-    if (ty >= 540 && ty <= 571 && tx < w - 180) {
+    if (suggest && ty >= 534 && ty <= 571 && tx < w - 180) {
       haptic_feedback::touchAction();
       ++gZenixPickSalt;
       requestUpdate();
       return true;
     }
     // "NÊN ĐỌC" -> "Xem thêm >" opens Library
-    if (ty >= 540 && ty <= 571 && tx >= w - 180) {
+    if (suggest && ty >= 534 && ty <= 571 && tx >= w - 180) {
       haptic_feedback::touchAction();
       onLibraryOpen();
       return true;
     }
     // Two "NÊN ĐỌC" suggestion cards
-    if (ty >= 572 && ty <= 737) {
+    if (suggest && ty >= 572 && ty <= 737) {
       const int col = (tx < w / 2) ? 0 : 1;
       haptic_feedback::touchAction();
       if (!gZenixPickPath[col].empty()) {

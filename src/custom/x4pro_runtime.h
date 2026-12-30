@@ -70,6 +70,9 @@ struct RuntimeState {
   ReadingPreset preset = ReadingPreset::Normal;
   bool touchLocked = false;
   bool statusBarHidden = false;
+  // Home dashboard blocks (More menu)
+  bool homeWeather = true;
+  bool homeSuggest = true;
   WarmScheduleMode warmSched = WarmScheduleMode::Off;
 
   // Pomodoro state (hidden when mode == 0)
@@ -157,6 +160,13 @@ inline void loadConfigs() {
     uf.close();
   }
 
+  HalFile hf;
+  if (Storage.openFileForRead("X4P", "/.crosspoint/home_ui.cfg", hf)) {
+    s.homeWeather = hf.read() != 0;
+    s.homeSuggest = hf.read() != 0;
+    hf.close();
+  }
+
   HalFile f;
   if (Storage.openFileForRead("X4P", LINE_GUIDE_CFG_PATH, f)) {
     const int m = f.read();
@@ -203,6 +213,16 @@ inline void saveReaderUiCfg() {
     f.write(buf, 2);
     f.close();
   }
+}
+
+constexpr const char* HOME_UI_CFG_PATH = "/.crosspoint/home_ui.cfg";
+
+inline void saveHomeUiCfg() {
+  const auto& st = state();
+  const uint8_t data[2] = {static_cast<uint8_t>(st.homeWeather ? 1 : 0), static_cast<uint8_t>(st.homeSuggest ? 1 : 0)};
+  if (!Storage.exists("/.crosspoint")) Storage.mkdir("/.crosspoint");
+  HalFile f;
+  if (Storage.openFileForWrite("X4P", HOME_UI_CFG_PATH, f)) f.write(data, sizeof(data));
 }
 
 inline void saveWarmScheduleCfg() {

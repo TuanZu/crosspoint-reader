@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "RecentBooksStore.h"
@@ -71,6 +72,7 @@ class LibraryListActivity final : public UiTabListActivity {
   static constexpr freeink::ui::ActionId ACTION_SEARCH = ACTION_TAB_USER;
   static constexpr freeink::ui::ActionId ACTION_REBUILD = ACTION_SEARCH + 1;
   static constexpr freeink::ui::ActionId ACTION_BACK = ACTION_REBUILD + 1;
+  static constexpr freeink::ui::ActionId ACTION_FILTER = ACTION_BACK + 1;
 
   // Walk the card and write a fresh index. Blocking, with a popup: at ~70 books
   // it is well under a second, and it only runs when the index is missing or the
@@ -119,6 +121,20 @@ class LibraryListActivity final : public UiTabListActivity {
   static void searchActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
   static void rebuildActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
   static void backActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
+  static void filterActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
+
+  // Reading-status filter on the Recent/Title/Author tabs. It shares the search result buffer.
+  enum class StatusFilter : uint8_t { All, Unread, Reading, Finished };
+  StatusFilter statusFilter = StatusFilter::All;
+  bool filtering() const { return !query.empty() || statusFilter != StatusFilter::All; }
+  void showStatusFilter();
+  bool matchesStatus(const std::string& path);
+  // Saved percentage or -1, remembered so scrolling does not reread the card.
+  int progressFor(const std::string& path);
+  // Path of a book row; empty for folder and genre-name rows.
+  std::string bookPathFor(int entry);
+  std::unordered_map<std::string, int> progressCache;
+  std::vector<std::string> winValues;
 
   // Data
   void applyFilter();

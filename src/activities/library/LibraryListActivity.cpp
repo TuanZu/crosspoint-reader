@@ -27,11 +27,13 @@
 #include "components/CatalogScreens.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
+#include "components/icons/customListIcons.h"
 #include "components/icons/listIcons.h"
 #include "components/icons/search32.h"
 #include "custom/x4pro_runtime.h"
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
+#include "util/BookProgress.h"
 
 namespace fui = freeink::ui;
 
@@ -385,6 +387,7 @@ void LibraryListActivity::onEnter() {
   app.on(ACTION_SEARCH, &LibraryListActivity::searchActionTrampoline, this);
   app.on(ACTION_REBUILD, &LibraryListActivity::rebuildActionTrampoline, this);
   app.on(ACTION_BACK, &LibraryListActivity::backActionTrampoline, this);
+  app.on(ACTION_FILTER, &LibraryListActivity::filterActionTrampoline, this);
 
   // Recent is backed by the resident store. Prune before opening the index so
   // its persistence write never overlaps the long-lived index reader.
@@ -458,14 +461,14 @@ int LibraryListActivity::selectedEntry() const {
 // oldest-first, which pinned fresh reads would contradict.
 int LibraryListActivity::pinnedCount() const {
   if (openedOnly()) return pinnedTotal;
-  if (activeTabIndex != RECENT_TAB || !query.empty() || !isDescending(sortOrder)) return 0;
+  if (activeTabIndex != RECENT_TAB || filtering() || !isDescending(sortOrder)) return 0;
   return pinnedTotal;
 }
 
 // With the setting on, the unfiltered Recent tab is the store alone, in either
 // direction. Search still covers the whole index.
 bool LibraryListActivity::openedOnly() const {
-  return SETTINGS.libraryRecentOpenedOnly != 0 && activeTabIndex == RECENT_TAB && query.empty();
+  return SETTINGS.libraryRecentOpenedOnly != 0 && activeTabIndex == RECENT_TAB && !filtering();
 }
 
 // Store book behind a visible pin; ascending reads the filtered pins backwards.
@@ -582,7 +585,7 @@ void LibraryListActivity::activateIndex(const int index) {
 // an active search is already a flat list the reader narrowed down on purpose
 // ("find it, hold it, delete it"). Unfiltered Title/Author lists keep
 // collapse-to-groups. The Recent shelf always opens the row options menu.
-bool LibraryListActivity::deleteEligible() const { return !groupsCollapsed && (!query.empty() || !groupable()); }
+bool LibraryListActivity::deleteEligible() const { return !groupsCollapsed && (filtering() || !groupable()); }
 
 void LibraryListActivity::onRowLongPress(const int index) {
   if (genreView()) return;
@@ -649,6 +652,13 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
                          break;
                        case 1:
                          X4ProRuntime::toggleBookFinished(path);
+                         if (statusFilter != StatusFilter::All) {
+                           RenderLock lock(*this);
+                           applyFilter();
+                           auto& nav = activeNav();
+                           if (nav.selected > listCount()) nav.selected = listCount();
+                           nav.followOnBuild = true;
+                         }
                          requestUpdate();
                          break;
                        case 2: {
@@ -719,6 +729,7 @@ void LibraryListActivity::promptRebuildIndex() {
 }
 
 void LibraryListActivity::resetAfterRebuild() {
+  progressCache.clear();
   // Sort positions, group starts, and pinned rows all point into the old order.
   applyFilter();
   resolvePinned();
@@ -873,6 +884,7 @@ void LibraryListActivity::selectTab(const int index, const bool toggleIfActive) 
   RenderLock lock(*this);
   if (index == FOLDER_TAB || index == GENRE_TAB) {
     query.clear();
+    statusFilter = StatusFilter::All;
     sortOrder = library::SortOrder::TitleAsc;  // unused by folder/genre rows; no sort toggle
   } else {
     if (toggleIfActive && index == activeTab()) descendingTabs ^= static_cast<uint8_t>(1u << index);
@@ -932,7 +944,7 @@ int LibraryListActivity::bookRowCount() const {
   if (genreView())
     return selectedGenre < 0 ? static_cast<int>(genreNames.size()) : static_cast<int>(genreBookOrdinals.size());
   if (folderView()) return static_cast<int>(folderEntries.size());
-  if (!query.empty()) return static_cast<int>(filteredCount);
+  if (filtering()) return static_cast<int>(filteredCount);
   if (openedOnly()) return pinnedTotal;
   // Pinned books already in the index are skipped below the pins, not doubled;
   // pinned books the index missed still show, so the difference stays split.
@@ -947,7 +959,7 @@ int LibraryListActivity::listCount() const { return groupsCollapsed ? static_cas
 // With pins active, entries below pinnedCount() belong to the store and must
 // not reach this; the rest walk past the pinned books' own sort rows.
 int LibraryListActivity::rowFor(const int entry) const {
-  if (!query.empty()) {
+  if (filtering()) {
     if (entry < 0 || entry >= static_cast<int>(filteredCount) || !filtered) return 0;
     return filtered[entry];
   }
@@ -1057,8 +1069,9 @@ void LibraryListActivity::applyFilter() {
   filterFailed = false;
   // The header shows the active query in place of the screen title, so the
   // reader can see what narrowed the list without reopening the keyboard.
-  headerSearchTitle = query.empty() ? std::string() : "“" + query + "”";
-  if (query.empty()) return;
+  static constexpr const char* kStatusNames[] = {"", "Chưa đọc", "Đang đọc", "Đã đọc xong"};
+  headerSearchTitle = !query.empty() ? "“" + query + "”" : std::string(kStatusNames[static_cast<int>(statusFilter)]);
+  if (!filtering()) return;
 
   const std::string needle = library::fold(query);
   const int total = static_cast<int>(index.bookCount());
@@ -1078,8 +1091,9 @@ void LibraryListActivity::applyFilter() {
     library::ClixRecord record{};
     if (ordinal == 0xFFFF || !index.readRecord(ordinal, record)) continue;
     std::string recordPath;
-    if (index.readPath(record, recordPath) && isSystemHiddenTxt(recordPath)) continue;
-    if (library::matchesQuery(std::string_view(record.fold, record.foldLen), needle)) {
+    if (!index.readPath(record, recordPath) || isSystemHiddenTxt(recordPath)) continue;
+    if (statusFilter != StatusFilter::All && !matchesStatus(recordPath)) continue;
+    if (query.empty() || library::matchesQuery(std::string_view(record.fold, record.foldLen), needle)) {
       matches[matchCount++] = static_cast<uint16_t>(row);
       continue;
     }
@@ -1101,8 +1115,9 @@ void LibraryListActivity::applyFilter() {
 // leave for home.
 void LibraryListActivity::handleBackAction() {
   auto& nav = activeNav();
-  if (!query.empty()) {
+  if (filtering()) {
     query.clear();
+    statusFilter = StatusFilter::All;
     applyFilter();
     nav.selected = 0;
     nav.top = 0;
@@ -1411,6 +1426,70 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
   return true;
 }
 
+int LibraryListActivity::progressFor(const std::string& path) {
+  const auto it = progressCache.find(path);
+  if (it != progressCache.end()) return it->second;
+  if (progressCache.size() >= 128) progressCache.clear();
+  const int percent = loadBookProgress(path);
+  progressCache.emplace(path, percent);
+  return percent;
+}
+
+bool LibraryListActivity::matchesStatus(const std::string& path) {
+  const bool marked = X4ProRuntime::isBookFinished(path);
+  const int percent = marked ? 100 : progressFor(path);
+  if (statusFilter == StatusFilter::Finished) return percent >= 100;
+  if (statusFilter == StatusFilter::Reading) return percent >= 0 && percent < 100;
+  return percent < 0;
+}
+
+std::string LibraryListActivity::bookPathFor(const int entry) {
+  std::string path;
+  if (folderView()) {
+    if (entry < 0 || entry >= static_cast<int>(folderEntries.size()) || isFolderRow(entry)) return path;
+    return folderChildPath(folderEntries[entry]);
+  }
+  if (!genreView() && entry < pinnedCount()) {
+    const RecentBook* book = storeBook(entry);
+    return book ? book->path : path;
+  }
+  if (!index.isOpen()) return path;
+  uint16_t ordinal = 0xFFFF;
+  if (genreView()) {
+    if (selectedGenre < 0 || entry < 0 || entry >= static_cast<int>(genreBookOrdinals.size())) return path;
+    ordinal = genreBookOrdinals[entry];
+  } else {
+    ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
+  }
+  library::ClixRecord record{};
+  if (ordinal == 0xFFFF || !index.readRecord(ordinal, record) || !index.readPath(record, path)) path.clear();
+  return path;
+}
+
+void LibraryListActivity::showStatusFilter() {
+  static const char* kOptions[] = {"Tất cả", "Chưa đọc", "Đang đọc", "Đã đọc xong"};
+  app.clearTapFlash();
+  optionPopup.show("Lọc sách", "", kOptions, 4, static_cast<int>(statusFilter), [this](const int choice) {
+    swallowHeldReleases();
+    if (choice < 0 || choice > 3) return;
+    {
+      RenderLock lock(*this);
+      statusFilter = static_cast<StatusFilter>(choice);
+      if (statusFilter != StatusFilter::All) GUI.drawPopup(renderer, "Đang lọc...");
+      applyFilter();
+      auto& nav = activeNav();
+      nav.selected = 0;
+      nav.top = 0;
+    }
+    requestUpdate();
+  });
+  requestUpdate();
+}
+
+void LibraryListActivity::filterActionTrampoline(const fui::ActionEvent&, void* user) {
+  static_cast<LibraryListActivity*>(user)->showStatusFilter();
+}
+
 bool LibraryListActivity::handleCustomInput() {
   if (optionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return true;
 
@@ -1529,6 +1608,7 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   const size_t cap = static_cast<size_t>(nav.visibleRows > 0 ? nav.visibleRows : 1) + 1;
   if (winTitles.size() < cap) winTitles.resize(cap);
   if (winAuthors.size() < cap) winAuthors.resize(cap);
+  if (winValues.size() < cap) winValues.resize(cap);
   if (!groupsCollapsed && winHeaders.size() < cap) winHeaders.resize(cap);
   winItems.clear();
   if (winItems.capacity() < cap) winItems.reserve(cap);
@@ -1575,6 +1655,18 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
     }
 
     item.label = title.c_str();
+    if (!groupsCollapsed) {
+      const std::string bookPath = bookPathFor(entry);
+      if (!bookPath.empty()) {
+        const bool marked = X4ProRuntime::isBookFinished(bookPath);
+        const int percent = marked ? 100 : progressFor(bookPath);
+        if (percent >= 0) {
+          std::string& value = winValues[static_cast<size_t>(rows)];
+          value = percent >= 100 ? std::string("Xong") : std::to_string(percent) + "%";
+          item.value = value.c_str();
+        }
+      }
+    }
     // Group headings stay bare; every book row gets its file-type icon.
     if (!groupsCollapsed && !rowFile.empty()) item.icon = listIconFor(UITheme::getFileIcon(rowFile), 32);
     item.actionValue = static_cast<int16_t>(entry);
@@ -1626,7 +1718,12 @@ void LibraryListActivity::buildHeader(UiScreen& screen) {
   if (!degraded) {
     search = {fui::bitmapFromIcon(icon_search_32), ACTION_SEARCH};
     // Button boards reach rebuild through the row options menu.
-    if (mappedInput.hasTouch()) rebuild = {fui::bitmapFromIcon(icon_refresh_cw_32), ACTION_REBUILD};
+    if (mappedInput.hasTouch()) {
+      if (folderView() || genreView())
+        rebuild = {fui::bitmapFromIcon(icon_refresh_cw_32), ACTION_REBUILD};
+      else
+        rebuild = {fui::bitmapFromIcon(icon_checkbox_on_32), ACTION_FILTER};
+    }
   }
   catalogScreenHeader(screen, renderer, headerTitle(), search, rebuild, ACTION_BACK);
 }
@@ -1653,7 +1750,7 @@ void LibraryListActivity::buildScreen(UiScreen& screen) {
       message = tr(STR_LIBRARY_SEARCH_UNAVAILABLE);
     } else if (openedOnly() && index.bookCount() > 0) {
       message = tr(STR_LIBRARY_NO_OPENED);
-    } else if (query.empty()) {
+    } else if (!filtering()) {
       message = tr(STR_LIBRARY_EMPTY);
     }
     screen.centeredText(message);
@@ -1735,8 +1832,8 @@ void LibraryListActivity::drawFooter() {
   drawPositionReadout();
   drawHoldHelp();
 
-  const bool backGoesHome = tabsFocused() && !groupsCollapsed && query.empty() &&
-                            !(folderView() && folderPath != "/") && !(genreView() && selectedGenre >= 0);
+  const bool backGoesHome = tabsFocused() && !groupsCollapsed && !filtering() && !(folderView() && folderPath != "/") &&
+                            !(genreView() && selectedGenre >= 0);
   const char* backLabel = backGoesHome ? tr(STR_HOME) : tr(STR_BACK);
   const char* confirmLabel = groupsCollapsed ? tr(STR_SELECT) : tr(STR_OPEN);
   const bool canSearch = tabsFocused() && !degraded;
