@@ -4,10 +4,12 @@
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <HalMemory.h>
+#include <HalStorage.h>
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <Utf8.h>
+#include <common/FsApiConstants.h>
 
 #include <algorithm>
 #include <atomic>
@@ -16,15 +18,12 @@
 #include <utility>
 
 #include "CrossPointSettings.h"
-#include "custom/x4pro_runtime.h"
-#include "fontIds.h"
-#include <HalStorage.h>
-#include <Utf8.h>
-#include <common/FsApiConstants.h>
 #include "HapticFeedback.h"
 #include "ReaderUtils.h"
 #include "components/HeaderBackTapTarget.h"
 #include "components/UITheme.h"
+#include "custom/x4pro_runtime.h"
+#include "fontIds.h"
 #include "util/DictHtmlPages.h"
 #include "util/HtmlToPlainText.h"
 
@@ -45,7 +44,9 @@ constexpr size_t MAX_PLAIN_WORDS = (MAX_LINE_BYTES + 1) / 2;
 // reader and word-select. Bigger definitions take the span-based plain-text
 // path, which holds no per-page copies.
 constexpr size_t MAX_STYLED_HTML_BYTES = 16 * 1024;
+}  // namespace
 
+namespace {
 
 bool g_ddSavedFlash = false;
 std::string g_ddSavedWord;
@@ -182,8 +183,8 @@ void DictionaryDefinitionActivity::onEnter() {
 bool DictionaryDefinitionActivity::prepareDefinition(Definition& next, const bool forcePlain) {
   std::replace(next.text.begin(), next.text.end(), '\0', '\n');
   if (!next.headword.empty() && !next.text.empty()) {
-    std::string snippet = next.text.substr(0, utf8SafeTruncateBuffer(next.text.data(),
-                                                                    std::min<size_t>(next.text.size(), 1500)));
+    std::string snippet =
+        next.text.substr(0, utf8SafeTruncateBuffer(next.text.data(), std::min<size_t>(next.text.size(), 1500)));
     if (htmlDefinition) snippet = htmlToPlainText(std::move(snippet), DICTIONARY_PLAIN_HEADWORD_MARKER);
     for (char& c : snippet) {
       if (static_cast<unsigned char>(c) < 0x20) c = ' ';
@@ -827,8 +828,10 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
     const int rx = 16 + pillW + 12;
     g_ddSavedFlash = !content.headword.empty() && content.headword == g_ddSavedWord;
     const char* srsLbl = g_ddSavedFlash ? "Đã lưu!" : "+ Ôn tập";
-    if (g_ddSavedFlash) renderer.drawRoundedRect(rx, pillY, pillW, pillH, 2, 10, true);
-    else renderer.fillRoundedRect(rx, pillY, pillW, pillH, 10, Color::Black);
+    if (g_ddSavedFlash)
+      renderer.drawRoundedRect(rx, pillY, pillW, pillH, 2, 10, true);
+    else
+      renderer.fillRoundedRect(rx, pillY, pillW, pillH, 10, Color::Black);
     const int slw = renderer.getTextWidth(UI_10_FONT_ID, srsLbl, EpdFontFamily::BOLD);
     renderer.drawText(UI_10_FONT_ID, rx + (pillW - slw) / 2, pillY + 10, srsLbl, g_ddSavedFlash, EpdFontFamily::BOLD);
   }

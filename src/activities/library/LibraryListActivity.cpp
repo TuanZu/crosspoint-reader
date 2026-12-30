@@ -8,11 +8,11 @@
 #include <I18n.h>
 #include <LibraryBuilder.h>
 #include <LibraryText.h>
-#include <Print.h>
-#include <ZipFile.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <Print.h>
 #include <Utf8.h>
+#include <ZipFile.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -28,8 +28,8 @@
 #include "components/UIScale.h"
 #include "components/UITheme.h"
 #include "components/icons/listIcons.h"
-#include "custom/x4pro_runtime.h"
 #include "components/icons/search32.h"
+#include "custom/x4pro_runtime.h"
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
 
@@ -76,21 +76,26 @@ constexpr library::SortOrder orderForTab(const int tab, const uint8_t descending
 }
 
 constexpr uint32_t kLibraryTabIcons24[5][24] = {
-  // 0: Gần đây (Clock)
-  {0x000000, 0x000000, 0x007E00, 0x01FF80, 0x0381C0, 0x060060, 0x0C0C30, 0x180C18, 0x180C18, 0x300C0C, 0x300C0C, 0x300C0C,
-   0x300C0C, 0x300E0C, 0x30038C, 0x180098, 0x180018, 0x0C0030, 0x060060, 0x0381C0, 0x01FF80, 0x007E00, 0x000000, 0x000000},
-  // 1: Tiêu đề (Book)
-  {0x000000, 0x000000, 0x07FFE0, 0x0FFFF0, 0x0C0030, 0x0C0030, 0x0CFF30, 0x0CFF30, 0x0C0030, 0x0C0030, 0x0CFF30, 0x0CFF30,
-   0x0C0030, 0x0C0030, 0x0C0030, 0x0C0030, 0x0FFFF0, 0x0FFFF0, 0x0C0030, 0x0C0030, 0x0FFFF0, 0x07FFE0, 0x000000, 0x000000},
-  // 2: Tác giả (User)
-  {0x000000, 0x000000, 0x003C00, 0x007E00, 0x00E700, 0x00C300, 0x00C300, 0x00E700, 0x007E00, 0x003C00, 0x000000, 0x000000,
-   0x003C00, 0x00FF00, 0x01C380, 0x0300C0, 0x060060, 0x060060, 0x0C0030, 0x0C0038, 0x0C0038, 0x0C0018, 0x000000, 0x000000},
-  // 3: Thư mục (Folder)
-  {0x000000, 0x000000, 0x000000, 0x000000, 0x1FC000, 0x1FE000, 0x306000, 0x307FFC, 0x303FFC, 0x30000C, 0x30000C, 0x30000C,
-   0x30000C, 0x30000C, 0x30000C, 0x30000C, 0x30000C, 0x30000C, 0x30000C, 0x3FFFFC, 0x3FFFFC, 0x000000, 0x000000, 0x000000},
-  // 4: Thể loại (Tag)
-  {0x000000, 0x000000, 0x000000, 0x3FF800, 0x3FFC00, 0x300E00, 0x318700, 0x33C380, 0x33C1C0, 0x3180E0, 0x300070, 0x380038,
-   0x1C001C, 0x0E0038, 0x070070, 0x0380E0, 0x01C1C0, 0x00E380, 0x007700, 0x003E00, 0x001400, 0x000000, 0x000000, 0x000000},
+    // 0: Gần đây (Clock)
+    {0x000000, 0x000000, 0x007E00, 0x01FF80, 0x0381C0, 0x060060, 0x0C0C30, 0x180C18,
+     0x180C18, 0x300C0C, 0x300C0C, 0x300C0C, 0x300C0C, 0x300E0C, 0x30038C, 0x180098,
+     0x180018, 0x0C0030, 0x060060, 0x0381C0, 0x01FF80, 0x007E00, 0x000000, 0x000000},
+    // 1: Tiêu đề (Book)
+    {0x000000, 0x000000, 0x07FFE0, 0x0FFFF0, 0x0C0030, 0x0C0030, 0x0CFF30, 0x0CFF30,
+     0x0C0030, 0x0C0030, 0x0CFF30, 0x0CFF30, 0x0C0030, 0x0C0030, 0x0C0030, 0x0C0030,
+     0x0FFFF0, 0x0FFFF0, 0x0C0030, 0x0C0030, 0x0FFFF0, 0x07FFE0, 0x000000, 0x000000},
+    // 2: Tác giả (User)
+    {0x000000, 0x000000, 0x003C00, 0x007E00, 0x00E700, 0x00C300, 0x00C300, 0x00E700,
+     0x007E00, 0x003C00, 0x000000, 0x000000, 0x003C00, 0x00FF00, 0x01C380, 0x0300C0,
+     0x060060, 0x060060, 0x0C0030, 0x0C0038, 0x0C0038, 0x0C0018, 0x000000, 0x000000},
+    // 3: Thư mục (Folder)
+    {0x000000, 0x000000, 0x000000, 0x000000, 0x1FC000, 0x1FE000, 0x306000, 0x307FFC,
+     0x303FFC, 0x30000C, 0x30000C, 0x30000C, 0x30000C, 0x30000C, 0x30000C, 0x30000C,
+     0x30000C, 0x30000C, 0x30000C, 0x3FFFFC, 0x3FFFFC, 0x000000, 0x000000, 0x000000},
+    // 4: Thể loại (Tag)
+    {0x000000, 0x000000, 0x000000, 0x3FF800, 0x3FFC00, 0x300E00, 0x318700, 0x33C380,
+     0x33C1C0, 0x3180E0, 0x300070, 0x380038, 0x1C001C, 0x0E0038, 0x070070, 0x0380E0,
+     0x01C1C0, 0x00E380, 0x007700, 0x003E00, 0x001400, 0x000000, 0x000000, 0x000000},
 };
 
 // Hide system/metadata .txt files from Recent shelf and Search results.
@@ -103,7 +108,6 @@ bool isSystemHiddenTxt(const std::string& path) {
   return name == "notice.txt" || name == "crash_report.txt" || name == "my clippings.txt" || name == "license.txt" ||
          name == "readme.txt";
 }
-
 
 constexpr const char* GENRE_CACHE_PATH = "/.crosspoint/genres.tsv";
 constexpr const char* UNTAGGED_GENRE_LABEL = "Chưa có thể loại";
@@ -130,8 +134,7 @@ class MetaPrefixSink final : public Print {
     const size_t take = std::min(len, room);
     if (take > 0) buf.append(reinterpret_cast<const char*>(data), take);
     if ((stopTag && buf.find(stopTag) != std::string::npos) ||
-        (stopTagAlt && buf.find(stopTagAlt) != std::string::npos) ||
-        buf.size() >= limit) {
+        (stopTagAlt && buf.find(stopTagAlt) != std::string::npos) || buf.size() >= limit) {
       stopped = true;
       return 0;  // signals allowEarlyStop=true to stop inflating
     }
@@ -144,11 +147,31 @@ std::string decodeBasicXmlEntities(const std::string& in) {
   out.reserve(in.size());
   for (size_t i = 0; i < in.size(); ++i) {
     if (in[i] == '&') {
-      if (in.compare(i, 5, "&amp;") == 0) { out.push_back('&'); i += 4; continue; }
-      if (in.compare(i, 4, "&lt;") == 0) { out.push_back('<'); i += 3; continue; }
-      if (in.compare(i, 4, "&gt;") == 0) { out.push_back('>'); i += 3; continue; }
-      if (in.compare(i, 6, "&quot;") == 0) { out.push_back('"'); i += 5; continue; }
-      if (in.compare(i, 6, "&apos;") == 0) { out.push_back('\''); i += 5; continue; }
+      if (in.compare(i, 5, "&amp;") == 0) {
+        out.push_back('&');
+        i += 4;
+        continue;
+      }
+      if (in.compare(i, 4, "&lt;") == 0) {
+        out.push_back('<');
+        i += 3;
+        continue;
+      }
+      if (in.compare(i, 4, "&gt;") == 0) {
+        out.push_back('>');
+        i += 3;
+        continue;
+      }
+      if (in.compare(i, 6, "&quot;") == 0) {
+        out.push_back('"');
+        i += 5;
+        continue;
+      }
+      if (in.compare(i, 6, "&apos;") == 0) {
+        out.push_back('\'');
+        i += 5;
+        continue;
+      }
     }
     out.push_back(in[i]);
   }
@@ -244,7 +267,10 @@ std::vector<std::string> parseOpfSubjects(const std::string& opf) {
       if (!tag.empty()) {
         bool dup = false;
         for (const auto& existing : out) {
-          if (existing == tag) { dup = true; break; }
+          if (existing == tag) {
+            dup = true;
+            break;
+          }
         }
         if (!dup) out.push_back(tag);
       }
@@ -610,8 +636,8 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
 
   const bool isFinished = X4ProRuntime::isBookFinished(path);
   const char* finLabel = isFinished ? "Bỏ đánh dấu đã đọc" : "Đánh dấu đã đọc";
-  const char* STORE_OPTIONS[] = {tr(STR_OPEN), finLabel, "Thống kê đọc", tr(STR_REMOVE_FROM_RECENTS), tr(STR_DELETE),
-                                 tr(STR_LIBRARY_REBUILD)};
+  const char* STORE_OPTIONS[] = {
+      tr(STR_OPEN), finLabel, "Thống kê đọc", tr(STR_REMOVE_FROM_RECENTS), tr(STR_DELETE), tr(STR_LIBRARY_REBUILD)};
   const char* INDEX_OPTIONS[] = {tr(STR_OPEN), finLabel, "Thống kê đọc", tr(STR_DELETE), tr(STR_LIBRARY_REBUILD)};
   app.clearTapFlash();
   optionPopup.show(tr(STR_LIBRARY), title.c_str(), isStoreRow ? STORE_OPTIONS : INDEX_OPTIONS, isStoreRow ? 6 : 5, 0,
@@ -903,7 +929,8 @@ fui::TabIndicator LibraryListActivity::tabIndicator(const int index) const {
 }
 
 int LibraryListActivity::bookRowCount() const {
-  if (genreView()) return selectedGenre < 0 ? static_cast<int>(genreNames.size()) : static_cast<int>(genreBookOrdinals.size());
+  if (genreView())
+    return selectedGenre < 0 ? static_cast<int>(genreNames.size()) : static_cast<int>(genreBookOrdinals.size());
   if (folderView()) return static_cast<int>(folderEntries.size());
   if (!query.empty()) return static_cast<int>(filteredCount);
   if (openedOnly()) return pinnedTotal;
@@ -1216,7 +1243,6 @@ void LibraryListActivity::leaveGenre() {
   nav.top = 0;
   requestUpdate();
 }
-
 
 bool LibraryListActivity::isFolderRow(const int entry) const {
   return folderView() && entry >= 0 && entry < static_cast<int>(folderEntries.size()) &&
@@ -1666,7 +1692,8 @@ void LibraryListActivity::drawPositionReadout() const {
 
 const char* LibraryListActivity::headerTitle() const {
   if (!headerSearchTitle.empty()) return headerSearchTitle.c_str();
-  if (genreView() && selectedGenre >= 0 && selectedGenre < static_cast<int>(genreNames.size())) return genreNames[selectedGenre].c_str();
+  if (genreView() && selectedGenre >= 0 && selectedGenre < static_cast<int>(genreNames.size()))
+    return genreNames[selectedGenre].c_str();
   if (folderView() && !folderTitle.empty()) return folderTitle.c_str();
   return degraded ? tr(STR_LIBRARY_TITLE_UNSORTED) : tr(STR_LIBRARY);
 }
@@ -1708,7 +1735,8 @@ void LibraryListActivity::drawFooter() {
   drawPositionReadout();
   drawHoldHelp();
 
-  const bool backGoesHome = tabsFocused() && !groupsCollapsed && query.empty() && !(folderView() && folderPath != "/") && !(genreView() && selectedGenre >= 0);
+  const bool backGoesHome = tabsFocused() && !groupsCollapsed && query.empty() &&
+                            !(folderView() && folderPath != "/") && !(genreView() && selectedGenre >= 0);
   const char* backLabel = backGoesHome ? tr(STR_HOME) : tr(STR_BACK);
   const char* confirmLabel = groupsCollapsed ? tr(STR_SELECT) : tr(STR_OPEN);
   const bool canSearch = tabsFocused() && !degraded;

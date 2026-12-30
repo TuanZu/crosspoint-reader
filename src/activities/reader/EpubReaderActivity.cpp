@@ -34,7 +34,6 @@
 #include "ClipSelectionActivity.h"
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
-#include "custom/x4pro_runtime.h"
 #include "CrossPointState.h"
 #include "DictionaryWordSelectActivity.h"
 #include "EpubReaderBookmarksActivity.h"
@@ -64,6 +63,7 @@
 #include "clippings/ClippingText.h"
 #include "clippings/ClippingsManager.h"
 #include "components/UITheme.h"
+#include "custom/x4pro_runtime.h"
 #include "fontIds.h"
 #include "sync/SyncEngine.h"
 #include "util/BookmarkUtil.h"
@@ -242,7 +242,6 @@ ClipSelectionActivity::Selection lookupReturnSelectionFor(const ClippingResult& 
   if (clipping.cursorAtStart) return {0, 0, clipping.endWordIndex, clipping.startWordIndex, true};
   return {0, 0, clipping.startWordIndex, clipping.endWordIndex, true};
 }
-
 
 // --- X4 Pro Personal Core v3: Integrated Line Guide (H+V), Presets, Pomodoro, Stats, Touch Lock, Dict Swap ---
 using LineGuideMode = X4ProRuntime::LineGuideMode;
@@ -1226,7 +1225,8 @@ void EpubReaderActivity::loop() {
     }
   }
 
-  const bool touchMenu = !X4ProRuntime::state().touchLocked && ReaderUtils::isTouchMenuGesture(renderer, mappedInput, rtlBook);
+  const bool touchMenu =
+      !X4ProRuntime::state().touchLocked && ReaderUtils::isTouchMenuGesture(renderer, mappedInput, rtlBook);
   if (confirmReleased || touchMenu) {
     if (touchMenu) haptic_feedback::touchAction();
     // Toolbar style: the page is on screen and in the framebuffer, so paint the
@@ -2056,23 +2056,21 @@ void EpubReaderActivity::renderBook() {
   orientedMarginLeft += SETTINGS.screenMargin;
   orientedMarginRight += SETTINGS.screenMargin;
 
-  const uint8_t statusBarHeight =
-      gX4ProStatusBarHidden ? 0 : UITheme::getReaderStatusBarHeight();
+  const uint8_t statusBarHeight = gX4ProStatusBarHidden ? 0 : UITheme::getReaderStatusBarHeight();
 
   if (gX4ProStatusBarHidden) {
     // The hidden status bar contributes no layout lane; keep only the normal
     // screen margin at the bottom of the EPUB viewport.
     orientedMarginBottom += SETTINGS.screenMargin;
   } else if (automaticPageTurnActive &&
-      (statusBarHeight == 0 || statusBarHeight == UITheme::getInstance().getProgressBarHeight())) {
+             (statusBarHeight == 0 || statusBarHeight == UITheme::getInstance().getProgressBarHeight())) {
     orientedMarginBottom +=
         SETTINGS.screenMargin + statusBarHeight + UITheme::getInstance().getMetrics().statusBarVerticalMargin;
   } else {
     // statusBarOffsetY lowers the status line toward the edge; the text follows it down.
     const bool textLaneVisible = SETTINGS.statusBarSpec().textLaneVisible(true);
-    const int statusLane = textLaneVisible
-                               ? std::max(0, statusBarHeight - UITheme::getStatusBarOffsetY(renderer))
-                               : statusBarHeight;
+    const int statusLane =
+        textLaneVisible ? std::max(0, statusBarHeight - UITheme::getStatusBarOffsetY(renderer)) : statusBarHeight;
     // Trim excess fixed vertical gap above the footer (statusBarVerticalMargin=19px + bottomPad=6px)
     // so the last reading line sits cleanly close to the status bar across all font sizes.
     const int bottomPad = textLaneVisible ? 0 : SETTINGS.screenMargin;
@@ -2607,8 +2605,8 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   }
   {
     static uint32_t sLastPageKey = UINT32_MAX;
-    const uint32_t pageKey = (static_cast<uint32_t>(currentSpineIndex) << 16) |
-                             static_cast<uint16_t>(section ? section->currentPage : 0);
+    const uint32_t pageKey =
+        (static_cast<uint32_t>(currentSpineIndex) << 16) | static_cast<uint16_t>(section ? section->currentPage : 0);
     if (pageKey != sLastPageKey) {
       sLastPageKey = pageKey;
       X4ProRuntime::recordPageActivity(millis());
@@ -3265,22 +3263,21 @@ void EpubReaderActivity::showTextRowPopup(const int row) {
           "6. Gạch đôi (2 nét)",
       };
       const int cur = static_cast<int>(X4ProRuntime::state().guideMode) % X4ProRuntime::LINE_GUIDE_MODE_COUNT;
-      overlayPopup.show("Gạch ngang dòng", kGuideLabels, X4ProRuntime::LINE_GUIDE_MODE_COUNT, cur,
-                        [this](int idx) {
-                          if (idx < 0 || idx >= X4ProRuntime::LINE_GUIDE_MODE_COUNT) return;
-                          X4ProRuntime::state().guideMode = static_cast<LineGuideMode>(idx);
-                          if (SETTINGS.readingGuidelinesEnabled != 0) {
-                            SETTINGS.readingGuidelinesEnabled = 0;
-                            SETTINGS.saveToFile();
-                          }
-                          X4ProRuntime::saveLineGuideCfg();
-                          {
-                            RenderLock lock;
-                            pagePrerender.valid = false;
-                          }
-                          discardOverlayPage();
-                          requestUpdate();
-                        });
+      overlayPopup.show("Gạch ngang dòng", kGuideLabels, X4ProRuntime::LINE_GUIDE_MODE_COUNT, cur, [this](int idx) {
+        if (idx < 0 || idx >= X4ProRuntime::LINE_GUIDE_MODE_COUNT) return;
+        X4ProRuntime::state().guideMode = static_cast<LineGuideMode>(idx);
+        if (SETTINGS.readingGuidelinesEnabled != 0) {
+          SETTINGS.readingGuidelinesEnabled = 0;
+          SETTINGS.saveToFile();
+        }
+        X4ProRuntime::saveLineGuideCfg();
+        {
+          RenderLock lock;
+          pagePrerender.valid = false;
+        }
+        discardOverlayPage();
+        requestUpdate();
+      });
       break;
     }
     default:

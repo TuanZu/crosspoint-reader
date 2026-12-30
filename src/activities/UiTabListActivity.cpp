@@ -222,9 +222,9 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
           }
           int x2 = x + 1;
           while (x2 < 24 && ((row >> (23 - x2)) & 1u)) ++x2;
-          screen.target().fill(fui::Rect{static_cast<int16_t>(ix + x), static_cast<int16_t>(iy + y),
-                                         static_cast<int16_t>(x2 - x), 1},
-                               ink);
+          screen.target().fill(
+              fui::Rect{static_cast<int16_t>(ix + x), static_cast<int16_t>(iy + y), static_cast<int16_t>(x2 - x), 1},
+              ink);
           x = x2;
         }
       }

@@ -218,6 +218,12 @@ bool buildDictionaryHtmlPages(Renderer& renderer, const std::string&, uint16_t, 
   return true;
 }
 std::string htmlToPlainText(std::string text, char) { return text; }
+// Fork additions that navigateDefinition() touches.
+namespace X4ProRuntime { inline void recordDictHistory(const std::string&) {} }
+[[maybe_unused]] static bool g_ddSavedFlash = false;
+[[maybe_unused]] static std::string g_ddSavedWord;
+static std::vector<std::pair<std::string, std::string>> g_ddSnippets;
+
 struct DictionaryDefinitionActivity {
   struct PlainSelectionLine;
 ''' + structs + r'''

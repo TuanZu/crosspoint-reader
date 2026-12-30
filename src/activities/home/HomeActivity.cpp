@@ -1,6 +1,6 @@
 #include "HomeActivity.h"
-#include <Arduino.h>
 
+#include <Arduino.h>
 #include <Bitmap.h>
 #include <CoverToBmpConverter.h>
 #include <Epub.h>
@@ -8,7 +8,6 @@
 #include <GfxRenderer.h>
 #include <HalDisplay.h>
 #include <HalPowerManager.h>
-#include <cmath>
 #include <HalStorage.h>
 #include <I18n.h>
 #include <LibraryBuilder.h>
@@ -16,10 +15,15 @@
 #include <Memory.h>
 #include <Txt.h>
 #include <Utf8.h>
+#include <WiFi.h>
 #include <Xtc.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -33,16 +37,10 @@
 #include "RecentBooksStore.h"
 #include "WifiCredentialStore.h"
 #include "components/UITheme.h"
-#include "fontIds.h"
-#include "util/BookProgress.h"
-#include <WiFi.h>
-#include <cstdlib>
-
 #include "custom/x4pro_runtime.h"
+#include "fontIds.h"
 #include "network/HttpDownloader.h"
-#include <cstdio>
-#include <ctime>
-
+#include "util/BookProgress.h"
 
 // Hide system/metadata .txt files from Home recents and cover grid.
 static bool isSystemHiddenTxtHome(const std::string& path) {
@@ -51,8 +49,8 @@ static bool isSystemHiddenTxtHome(const std::string& path) {
   for (char& c : name) {
     if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
   }
-  return name == "notice.txt" || name == "crash_report.txt" || name == "my clippings.txt" ||
-         name == "license.txt" || name == "readme.txt";
+  return name == "notice.txt" || name == "crash_report.txt" || name == "my clippings.txt" || name == "license.txt" ||
+         name == "readme.txt";
 }
 
 int HomeActivity::getMenuItemCount() const {
@@ -305,9 +303,19 @@ static bool gZenixPickCacheDirty = true;
 static std::string gZenixPickCacheCurPath;
 static uint32_t gZenixPickCacheDayKey = 0;
 static uint32_t gZenixPickCacheSalt = 0xFFFFFFFFu;
-struct ZenixPickCacheItem { bool ok = false; std::string path; std::string title; std::string author; std::string genre; std::string coverBmpPath; };
+struct ZenixPickCacheItem {
+  bool ok = false;
+  std::string path;
+  std::string title;
+  std::string author;
+  std::string genre;
+  std::string coverBmpPath;
+};
 static ZenixPickCacheItem gZenixPickCache[2];
-static inline void invalidateZenixFavShelf() { gZenixFavShelfDirty = true; gZenixFavShelfCache.clear(); }
+static inline void invalidateZenixFavShelf() {
+  gZenixFavShelfDirty = true;
+  gZenixFavShelfCache.clear();
+}
 
 void HomeActivity::onEnter() {
   gZenixFavShelfDirty = true;
@@ -458,13 +466,15 @@ static bool gZenixClearArmed = false;
 static bool gZenixLyraArmed = false;  // "Về giao diện Lyra" tapped once
 
 // Physical-button focus: render() lists what can be activated, loop() moves through the list
-struct ZenixTarget { int16_t x, y, w, h; };
+struct ZenixTarget {
+  int16_t x, y, w, h;
+};
 static ZenixTarget gZenixTargets[16];
 static int gZenixTargetCount = 0;
-static int gZenixQuizFocus = -1;   // quiz option highlighted by the side buttons
-static int gZenixVocabFocus = -1;  // Vocab screen: 0-4 buttons, 5-8 bottom tabs
-static int gZenixTargetMode = -1;  // 0 dashboard, 1 "Thêm" popup, 2 book menu, -1 none
-static int gZenixFocus = -1;       // -1 = nothing highlighted
+static int gZenixQuizFocus = -1;      // quiz option highlighted by the side buttons
+static int gZenixVocabFocus = -1;     // Vocab screen: 0-4 buttons, 5-8 bottom tabs
+static int gZenixTargetMode = -1;     // 0 dashboard, 1 "Thêm" popup, 2 book menu, -1 none
+static int gZenixFocus = -1;          // -1 = nothing highlighted
 static bool gZenixClockTick = false;  // next render is only the clock changing
 
 // Weather update: the Wi-Fi wait runs across loop() calls so it can be cancelled
@@ -473,7 +483,7 @@ static bool fetchOpenMeteoWeatherOnline(std::string& statusOut);
 static time_t gZenixShownMinute = 0;
 static std::string gZenixToast;
 static uint32_t gZenixToastUntilMs = 0;
-static int gZenixListPage = 0;      // page of the Recent / Favorites view
+static int gZenixListPage = 0;  // page of the Recent / Favorites view
 
 static void showZenixToast(const char* text, const uint32_t ms) {
   gZenixToast = text;
@@ -556,7 +566,8 @@ static std::vector<RecentBook> buildZenixFavShelf() {
 void HomeActivity::loop() {
   gZenixHome = this;
   gZenixGfx = &renderer;
-  if (SETTINGS.uiTheme == CrossPointSettings::UI_THEME::ZENIX && renderer.getScreenWidth() <= renderer.getScreenHeight()) {
+  if (SETTINGS.uiTheme == CrossPointSettings::UI_THEME::ZENIX &&
+      renderer.getScreenWidth() <= renderer.getScreenHeight()) {
     // ActivityManager skips the Home key on Home, so the Zenix sub-views
     // (Vocab, Stats, ...) and popups must handle it here.
     if (mappedInput.wasHomeGesture()) {
@@ -896,8 +907,10 @@ void HomeActivity::render(RenderLock&&) {
       renderer.fillRoundedRect(px + 3, py + 3, pw, ph, 14, Color::Black);
       renderer.fillRoundedRect(px, py, pw, ph, 14, Color::White);
       renderer.drawRoundedRect(px, py, pw, ph, 2, 14, true);
-      const std::string tShort = renderer.truncatedText(UI_12_FONT_ID, gZenixBookMenuTitle.c_str(), pw - 32, EpdFontFamily::BOLD);
-      renderer.drawText(UI_12_FONT_ID, px + 16, py + (hdrH - zenixLineH(renderer, UI_12_FONT_ID)) / 2, tShort.c_str(), true, EpdFontFamily::BOLD);
+      const std::string tShort =
+          renderer.truncatedText(UI_12_FONT_ID, gZenixBookMenuTitle.c_str(), pw - 32, EpdFontFamily::BOLD);
+      renderer.drawText(UI_12_FONT_ID, px + 16, py + (hdrH - zenixLineH(renderer, UI_12_FONT_ID)) / 2, tShort.c_str(),
+                        true, EpdFontFamily::BOLD);
       const char* labels[3] = {
           isFav ? "Bỏ khỏi yêu thích" : "Thêm vào yêu thích",
           "Mở sách",
@@ -993,7 +1006,8 @@ void HomeActivity::render(RenderLock&&) {
       const int lh = zenixLineH(renderer, UI_10_FONT_ID);
       const int recW = renderer.getTextWidth(UI_10_FONT_ID, "GẦN ĐÂY", EpdFontFamily::BOLD);
       addTarget(12, 337, recW + 8, lh + 6);
-      addTarget(16 + recW + 18, 337, renderer.getTextWidth(UI_10_FONT_ID, "YÊU THÍCH", EpdFontFamily::BOLD) + 21, lh + 6);
+      addTarget(16 + recW + 18, 337, renderer.getTextWidth(UI_10_FONT_ID, "YÊU THÍCH", EpdFontFamily::BOLD) + 21,
+                lh + 6);
       addTarget(pageWidth - 130, 337, 118, lh + 6);
       int shown = 0;
       const size_t shelfCount = zenixFavTab ? buildZenixFavShelf().size() : recentBooks.size();
@@ -1299,7 +1313,10 @@ void drawZenixCoverPlaceholder(const GfxRenderer& renderer, const int x, const i
       const std::string cand = out.empty() ? word : (out + " " + word);
       if (renderer.getTextWidth(fid, cand.c_str()) <= maxW || out.empty()) {
         out = cand;
-        if (sp == std::string::npos) { pos = title.size(); break; }
+        if (sp == std::string::npos) {
+          pos = title.size();
+          break;
+        }
         pos = sp + 1;
       } else {
         break;
@@ -1347,10 +1364,14 @@ static std::string cleanZenixDeckName(const std::string& path) {
 }
 
 static void formatZenixInterval(char* out, size_t cap, int days) {
-  if (days <= 0) snprintf(out, cap, "Lát nữa");
-  else if (days < 30) snprintf(out, cap, "%d ngày", days);
-  else if (days < 365) snprintf(out, cap, "%d tháng", std::max(1, (days + 15) / 30));
-  else snprintf(out, cap, "%.1f năm", days / 365.0f);
+  if (days <= 0)
+    snprintf(out, cap, "Lát nữa");
+  else if (days < 30)
+    snprintf(out, cap, "%d ngày", days);
+  else if (days < 365)
+    snprintf(out, cap, "%d tháng", std::max(1, (days + 15) / 30));
+  else
+    snprintf(out, cap, "%.1f năm", days / 365.0f);
 }
 
 static void drawZenixHeartToggle(const GfxRenderer& renderer, const int x, const int y, const bool filled) {
@@ -1417,8 +1438,10 @@ void HomeActivity::loadZenixVocab() {
     std::sort(zenixDecks.begin(), zenixDecks.end());
   }
   if (zenixDecks.empty()) {
-    if (Storage.exists(X4ProRuntime::VOCAB_TSV_PATH)) zenixDecks.emplace_back(X4ProRuntime::VOCAB_TSV_PATH);
-    else if (Storage.exists(X4ProRuntime::VOCAB_COMMON_TSV_PATH)) zenixDecks.emplace_back(X4ProRuntime::VOCAB_COMMON_TSV_PATH);
+    if (Storage.exists(X4ProRuntime::VOCAB_TSV_PATH))
+      zenixDecks.emplace_back(X4ProRuntime::VOCAB_TSV_PATH);
+    else if (Storage.exists(X4ProRuntime::VOCAB_COMMON_TSV_PATH))
+      zenixDecks.emplace_back(X4ProRuntime::VOCAB_COMMON_TSV_PATH);
   }
   if (zenixDecks.empty()) return;
   static bool sDeckIdxRestored = false;
@@ -1519,8 +1542,10 @@ void HomeActivity::loadZenixVocab() {
     card.ipa = row.ipa;
     card.example = row.example;
     card.hanviet = row.hanviet;
-    if (due) zenixCards.push_back(std::move(card));
-    else reviewLater.push_back(std::move(card));
+    if (due)
+      zenixCards.push_back(std::move(card));
+    else
+      reviewLater.push_back(std::move(card));
   }
   f.close();
   if (zenixCards.empty() && !reviewLater.empty()) {
@@ -1593,35 +1618,31 @@ void HomeActivity::drawZenixBitmapCover(const std::string& coverPath, const int 
 static const uint32_t kZenixTabIcons[4][30] = {
     // Thư viện
     {
-     0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x0FC00000, 0x0FE7C040,
-     0x1CEFE1F8, 0x1C7FE1FC, 0x1C7C738C, 0x1C7C738C, 0x1C7C738C, 0x1C7C731C,
-     0x1C7C731C, 0x1C7C7718, 0x1C7C7718, 0x1C7C7638, 0x1C7C7638, 0x1C7C7E38,
-     0x1C7C7E30, 0x1C7C7E70, 0x1C7C7C70, 0x1C7C7C70, 0x1C7C7C60, 0x1C7C7C60,
-     0x1FEFFFE0, 0x0FEFEFC0, 0x07838180, 0x00000000, 0x00000000, 0x00000000,
+        0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x0FC00000, 0x0FE7C040, 0x1CEFE1F8, 0x1C7FE1FC,
+        0x1C7C738C, 0x1C7C738C, 0x1C7C738C, 0x1C7C731C, 0x1C7C731C, 0x1C7C7718, 0x1C7C7718, 0x1C7C7638,
+        0x1C7C7638, 0x1C7C7E38, 0x1C7C7E30, 0x1C7C7E70, 0x1C7C7C70, 0x1C7C7C70, 0x1C7C7C60, 0x1C7C7C60,
+        0x1FEFFFE0, 0x0FEFEFC0, 0x07838180, 0x00000000, 0x00000000, 0x00000000,
     },
     // Thống kê
     {
-     0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x03000000, 0x07000000,
-     0x07000000, 0x07003000, 0x07007800, 0x07007800, 0x07007800, 0x070079C0,
-     0x070079C0, 0x07007BE0, 0x070E7BE0, 0x071E7BE0, 0x071E7BE0, 0x071E7BE0,
-     0x071E7BE0, 0x071E7BE0, 0x071E79C0, 0x07042080, 0x03000000, 0x03FFFFE0,
-     0x01FFFFF0, 0x00FFFFF0, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+        0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x03000000, 0x07000000, 0x07000000, 0x07003000,
+        0x07007800, 0x07007800, 0x07007800, 0x070079C0, 0x070079C0, 0x07007BE0, 0x070E7BE0, 0x071E7BE0,
+        0x071E7BE0, 0x071E7BE0, 0x071E7BE0, 0x071E7BE0, 0x071E79C0, 0x07042080, 0x03000000, 0x03FFFFE0,
+        0x01FFFFF0, 0x00FFFFF0, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
     },
     // Từ vựng
     {
-     0x00000000, 0x00000000, 0x003FFF00, 0x00FFFFC0, 0x01FFFFE0, 0x03800070,
-     0x03000030, 0x0700C038, 0x0701E038, 0x0701E038, 0x0701E038, 0x0703F038,
-     0x0703F038, 0x0707F838, 0x0707F838, 0x070E1C38, 0x070E1C38, 0x070C0C38,
-     0x07000038, 0x07000038, 0x07FFFFF8, 0x07FFFFF8, 0x07000038, 0x03000030,
-     0x03800070, 0x01FFFFE0, 0x00FFFFC0, 0x003FFF00, 0x00000000, 0x00000000,
+        0x00000000, 0x00000000, 0x003FFF00, 0x00FFFFC0, 0x01FFFFE0, 0x03800070, 0x03000030, 0x0700C038,
+        0x0701E038, 0x0701E038, 0x0701E038, 0x0703F038, 0x0703F038, 0x0707F838, 0x0707F838, 0x070E1C38,
+        0x070E1C38, 0x070C0C38, 0x07000038, 0x07000038, 0x07FFFFF8, 0x07FFFFF8, 0x07000038, 0x03000030,
+        0x03800070, 0x01FFFFE0, 0x00FFFFC0, 0x003FFF00, 0x00000000, 0x00000000,
     },
     // Thêm
     {
-     0x00000000, 0x00000000, 0x00000000, 0x03FC0FF0, 0x07FE1FF8, 0x070E1C38,
-     0x06073818, 0x06073818, 0x06073818, 0x06073818, 0x07061838, 0x07FE1FF8,
-     0x03FC0FF0, 0x00F003C0, 0x00000000, 0x00000000, 0x00F003C0, 0x03FC0FF0,
-     0x07FE1FF8, 0x07061838, 0x06073818, 0x06073818, 0x06073818, 0x06073818,
-     0x070E1C38, 0x07FE1FF8, 0x03FC0FF0, 0x00000000, 0x00000000, 0x00000000,
+        0x00000000, 0x00000000, 0x00000000, 0x03FC0FF0, 0x07FE1FF8, 0x070E1C38, 0x06073818, 0x06073818,
+        0x06073818, 0x06073818, 0x07061838, 0x07FE1FF8, 0x03FC0FF0, 0x00F003C0, 0x00000000, 0x00000000,
+        0x00F003C0, 0x03FC0FF0, 0x07FE1FF8, 0x07061838, 0x06073818, 0x06073818, 0x06073818, 0x06073818,
+        0x070E1C38, 0x07FE1FF8, 0x03FC0FF0, 0x00000000, 0x00000000, 0x00000000,
     },
 };
 
@@ -1661,134 +1682,116 @@ void HomeActivity::renderZenixBottomBar() const {
 }
 
 static void drawZenixWrappedLines(const GfxRenderer& renderer, int fontId, int x, int& y, int maxW,
-                                  const std::string& text, int maxLines, EpdFontFamily::Style style,
-                                  bool black = true);
+                                  const std::string& text, int maxLines, EpdFontFamily::Style style, bool black = true);
 
-struct ZenixClockGlyph { char ch; uint8_t w; uint8_t h; int8_t xoff; int8_t top; uint8_t adv; uint16_t offset; };
+struct ZenixClockGlyph {
+  char ch;
+  uint8_t w;
+  uint8_t h;
+  int8_t xoff;
+  int8_t top;
+  uint8_t adv;
+  uint16_t offset;
+};
 static const uint8_t kZenixClockBitmap[1731] = {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F, 0xFC, 0x00, 0x00, 0x00, 0x7F, 0xFF, 0x00, 0x00, 0x01,
-    0xFF, 0xFF, 0xC0, 0x00, 0x03, 0xFF, 0xFF, 0xE0, 0x00, 0x07, 0xFF, 0xFF, 0xF0, 0x00, 0x0F, 0xFF,
-    0xFF, 0xF8, 0x00, 0x0F, 0xFF, 0xFF, 0xF8, 0x00, 0x1F, 0xF8, 0x0F, 0xFC, 0x00, 0x1F, 0xF0, 0x07,
-    0xFE, 0x00, 0x3F, 0xE0, 0x03, 0xFE, 0x00, 0x3F, 0xC0, 0x01, 0xFE, 0x00, 0x7F, 0xC0, 0x01, 0xFF,
-    0x00, 0x7F, 0xC0, 0x00, 0xFF, 0x00, 0x7F, 0x80, 0x00, 0xFF, 0x00, 0x7F, 0x80, 0x00, 0xFF, 0x00,
-    0xFF, 0x80, 0x00, 0xFF, 0x80, 0xFF, 0x80, 0x00, 0xFF, 0x80, 0xFF, 0x80, 0x00, 0xFF, 0x80, 0xFF,
-    0x80, 0x00, 0x7F, 0x80, 0xFF, 0x80, 0x00, 0x7F, 0x80, 0xFF, 0x80, 0x00, 0x7F, 0x80, 0xFF, 0x80,
-    0x00, 0xFF, 0x80, 0xFF, 0x80, 0x00, 0xFF, 0x80, 0xFF, 0x80, 0x00, 0xFF, 0x80, 0xFF, 0x80, 0x00,
-    0xFF, 0x80, 0x7F, 0x80, 0x00, 0xFF, 0x00, 0x7F, 0x80, 0x00, 0xFF, 0x00, 0x7F, 0xC0, 0x00, 0xFF,
-    0x00, 0x7F, 0xC0, 0x01, 0xFF, 0x00, 0x3F, 0xC0, 0x01, 0xFE, 0x00, 0x3F, 0xE0, 0x03, 0xFE, 0x00,
-    0x1F, 0xF0, 0x07, 0xFC, 0x00, 0x1F, 0xF8, 0x0F, 0xFC, 0x00, 0x0F, 0xFF, 0xFF, 0xF8, 0x00, 0x0F,
-    0xFF, 0xFF, 0xF8, 0x00, 0x07, 0xFF, 0xFF, 0xF0, 0x00, 0x03, 0xFF, 0xFF, 0xE0, 0x00, 0x01, 0xFF,
-    0xFF, 0xC0, 0x00, 0x00, 0x7F, 0xFF, 0x00, 0x00, 0x00, 0x1F, 0xFC, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x1E, 0x00, 0x3F, 0x00, 0x7F, 0x01, 0xFF, 0x03, 0xFF, 0x1F, 0xFF, 0x7F, 0xFF,
-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF,
-    0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF,
-    0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF,
-    0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF,
-    0x00, 0x7E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7F, 0xF0, 0x00, 0x01, 0xFF, 0xFC, 0x00, 0x07, 0xFF,
-    0xFF, 0x00, 0x0F, 0xFF, 0xFF, 0x80, 0x1F, 0xFF, 0xFF, 0xC0, 0x3F, 0xFF, 0xFF, 0xE0, 0x3F, 0xF0,
-    0xFF, 0xE0, 0x7F, 0xC0, 0x3F, 0xF0, 0x7F, 0x80, 0x1F, 0xF0, 0xFF, 0x80, 0x0F, 0xF0, 0xFF, 0x00,
-    0x0F, 0xF0, 0xFF, 0x00, 0x0F, 0xF0, 0x7E, 0x00, 0x0F, 0xF0, 0x00, 0x00, 0x0F, 0xF0, 0x00, 0x00,
-    0x0F, 0xF0, 0x00, 0x00, 0x0F, 0xF0, 0x00, 0x00, 0x1F, 0xF0, 0x00, 0x00, 0x1F, 0xF0, 0x00, 0x00,
-    0x3F, 0xE0, 0x00, 0x00, 0x7F, 0xE0, 0x00, 0x00, 0xFF, 0xC0, 0x00, 0x01, 0xFF, 0x80, 0x00, 0x03,
-    0xFF, 0x00, 0x00, 0x07, 0xFE, 0x00, 0x00, 0x0F, 0xFC, 0x00, 0x00, 0x3F, 0xF8, 0x00, 0x00, 0x7F,
-    0xF0, 0x00, 0x00, 0xFF, 0xE0, 0x00, 0x01, 0xFF, 0xC0, 0x00, 0x03, 0xFF, 0x80, 0x00, 0x07, 0xFF,
-    0x00, 0x00, 0x0F, 0xFC, 0x00, 0x00, 0x1F, 0xF8, 0x00, 0x00, 0x3F, 0xFF, 0xFF, 0xF0, 0x7F, 0xFF,
-    0xFF, 0xF8, 0xFF, 0xFF, 0xFF, 0xF8, 0xFF, 0xFF, 0xFF, 0xF8, 0xFF, 0xFF, 0xFF, 0xF8, 0xFF, 0xFF,
-    0xFF, 0xF8, 0x7F, 0xFF, 0xFF, 0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7F, 0xF8, 0x00, 0x01, 0xFF,
-    0xFE, 0x00, 0x03, 0xFF, 0xFF, 0x80, 0x07, 0xFF, 0xFF, 0xC0, 0x0F, 0xFF, 0xFF, 0xE0, 0x1F, 0xFF,
-    0xFF, 0xF0, 0x3F, 0xF8, 0x7F, 0xF0, 0x3F, 0xE0, 0x1F, 0xF8, 0x3F, 0xC0, 0x0F, 0xF8, 0x3F, 0x80,
-    0x07, 0xF8, 0x3F, 0x80, 0x07, 0xF8, 0x1F, 0x00, 0x07, 0xF8, 0x00, 0x00, 0x07, 0xF8, 0x00, 0x00,
-    0x07, 0xF8, 0x00, 0x00, 0x0F, 0xF0, 0x00, 0x00, 0x1F, 0xF0, 0x00, 0x1F, 0xFF, 0xE0, 0x00, 0x3F,
-    0xFF, 0xC0, 0x00, 0x3F, 0xFF, 0x80, 0x00, 0x3F, 0xFE, 0x00, 0x00, 0x3F, 0xFF, 0x80, 0x00, 0x3F,
-    0xFF, 0xC0, 0x00, 0x1F, 0xFF, 0xE0, 0x00, 0x00, 0x3F, 0xF0, 0x00, 0x00, 0x0F, 0xF8, 0x00, 0x00,
-    0x07, 0xF8, 0x00, 0x00, 0x07, 0xFC, 0x00, 0x00, 0x03, 0xFC, 0x3E, 0x00, 0x03, 0xFC, 0x7F, 0x00,
-    0x07, 0xFC, 0x7F, 0x80, 0x07, 0xFC, 0x7F, 0x80, 0x07, 0xF8, 0x7F, 0xC0, 0x1F, 0xF8, 0x3F, 0xF0,
-    0x7F, 0xF8, 0x3F, 0xFF, 0xFF, 0xF0, 0x1F, 0xFF, 0xFF, 0xE0, 0x0F, 0xFF, 0xFF, 0xC0, 0x07, 0xFF,
-    0xFF, 0x80, 0x03, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x7F, 0xC0, 0x00, 0x00, 0x00, 0xFF, 0xE0, 0x00, 0x00, 0x00, 0xFF, 0xE0, 0x00, 0x00, 0x01, 0xFF,
-    0xE0, 0x00, 0x00, 0x03, 0xFF, 0xE0, 0x00, 0x00, 0x07, 0xFF, 0xE0, 0x00, 0x00, 0x07, 0xFF, 0xE0,
-    0x00, 0x00, 0x0F, 0xFF, 0xE0, 0x00, 0x00, 0x1F, 0xFF, 0xE0, 0x00, 0x00, 0x1F, 0xFF, 0xE0, 0x00,
-    0x00, 0x3F, 0xDF, 0xE0, 0x00, 0x00, 0x7F, 0xDF, 0xE0, 0x00, 0x00, 0x7F, 0x9F, 0xE0, 0x00, 0x00,
-    0xFF, 0x1F, 0xE0, 0x00, 0x01, 0xFF, 0x1F, 0xE0, 0x00, 0x01, 0xFE, 0x1F, 0xE0, 0x00, 0x03, 0xFC,
-    0x1F, 0xE0, 0x00, 0x07, 0xFC, 0x1F, 0xE0, 0x00, 0x07, 0xF8, 0x1F, 0xE0, 0x00, 0x0F, 0xF0, 0x1F,
-    0xE0, 0x00, 0x1F, 0xE0, 0x1F, 0xE0, 0x00, 0x3F, 0xE0, 0x1F, 0xE0, 0x00, 0x3F, 0xC0, 0x1F, 0xE0,
-    0x00, 0x7F, 0x80, 0x1F, 0xE0, 0x00, 0xFF, 0x80, 0x1F, 0xE0, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x00,
-    0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0xFF,
-    0xFF, 0xFF, 0xFF, 0x80, 0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0x7F, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00,
-    0x1F, 0xE0, 0x00, 0x00, 0x00, 0x1F, 0xE0, 0x00, 0x00, 0x00, 0x1F, 0xE0, 0x00, 0x00, 0x00, 0x1F,
-    0xE0, 0x00, 0x00, 0x00, 0x1F, 0xE0, 0x00, 0x00, 0x00, 0x1F, 0xE0, 0x00, 0x00, 0x00, 0x1F, 0xE0,
-    0x00, 0x00, 0x00, 0x0F, 0xC0, 0x00, 0x07, 0xFF, 0xFF, 0xC0, 0x0F, 0xFF, 0xFF, 0xE0, 0x0F, 0xFF,
-    0xFF, 0xE0, 0x0F, 0xFF, 0xFF, 0xE0, 0x0F, 0xFF, 0xFF, 0xE0, 0x0F, 0xFF, 0xFF, 0xE0, 0x1F, 0xFF,
-    0xFF, 0xC0, 0x1F, 0xC0, 0x00, 0x00, 0x1F, 0xC0, 0x00, 0x00, 0x1F, 0xC0, 0x00, 0x00, 0x1F, 0x80,
-    0x00, 0x00, 0x1F, 0x80, 0x00, 0x00, 0x1F, 0x80, 0x00, 0x00, 0x3F, 0x87, 0xF8, 0x00, 0x3F, 0x9F,
-    0xFE, 0x00, 0x3F, 0xBF, 0xFF, 0x80, 0x3F, 0xFF, 0xFF, 0xC0, 0x3F, 0xFF, 0xFF, 0xE0, 0x3F, 0xFF,
-    0xFF, 0xF0, 0x7F, 0xFF, 0xFF, 0xF0, 0x7F, 0xF0, 0x1F, 0xF8, 0x7F, 0xC0, 0x0F, 0xF8, 0x3F, 0x80,
-    0x07, 0xFC, 0x00, 0x00, 0x07, 0xFC, 0x00, 0x00, 0x03, 0xFC, 0x00, 0x00, 0x03, 0xFC, 0x00, 0x00,
-    0x03, 0xFC, 0x00, 0x00, 0x03, 0xFC, 0x3E, 0x00, 0x03, 0xFC, 0x7F, 0x00, 0x03, 0xFC, 0x7F, 0x80,
-    0x07, 0xF8, 0x7F, 0x80, 0x0F, 0xF8, 0x7F, 0xC0, 0x1F, 0xF8, 0x3F, 0xF0, 0x7F, 0xF0, 0x1F, 0xFF,
-    0xFF, 0xF0, 0x1F, 0xFF, 0xFF, 0xE0, 0x0F, 0xFF, 0xFF, 0xC0, 0x07, 0xFF, 0xFF, 0x80, 0x01, 0xFF,
-    0xFE, 0x00, 0x00, 0x7F, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03,
-    0xFF, 0xC0, 0x00, 0x0F, 0xFF, 0xE0, 0x00, 0x3F, 0xFF, 0xE0, 0x00, 0x7F, 0xFF, 0xE0, 0x01, 0xFF,
-    0xFF, 0xE0, 0x03, 0xFF, 0xFF, 0xE0, 0x07, 0xFF, 0xFF, 0xC0, 0x07, 0xFF, 0x00, 0x00, 0x0F, 0xFC,
-    0x00, 0x00, 0x1F, 0xF8, 0x00, 0x00, 0x1F, 0xF0, 0x00, 0x00, 0x3F, 0xE0, 0x00, 0x00, 0x3F, 0xE0,
-    0x00, 0x00, 0x3F, 0xC0, 0xE0, 0x00, 0x7F, 0xC7, 0xFF, 0x00, 0x7F, 0x9F, 0xFF, 0xC0, 0x7F, 0xBF,
-    0xFF, 0xE0, 0x7F, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF, 0xFF, 0xF8, 0xFF, 0xFF, 0xFF, 0xF8, 0xFF, 0xF8,
-    0x1F, 0xFC, 0xFF, 0xF0, 0x07, 0xFC, 0xFF, 0xE0, 0x03, 0xFC, 0xFF, 0xC0, 0x03, 0xFE, 0xFF, 0xC0,
-    0x01, 0xFE, 0xFF, 0xC0, 0x01, 0xFE, 0x7F, 0x80, 0x01, 0xFE, 0x7F, 0x80, 0x01, 0xFE, 0x7F, 0xC0,
-    0x01, 0xFE, 0x7F, 0xC0, 0x01, 0xFE, 0x3F, 0xC0, 0x03, 0xFC, 0x3F, 0xE0, 0x07, 0xFC, 0x3F, 0xF0,
-    0x0F, 0xFC, 0x1F, 0xFC, 0x3F, 0xF8, 0x0F, 0xFF, 0xFF, 0xF0, 0x0F, 0xFF, 0xFF, 0xF0, 0x07, 0xFF,
-    0xFF, 0xE0, 0x01, 0xFF, 0xFF, 0xC0, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0x3F, 0xFC, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x7F, 0xFF, 0xFF, 0xE0, 0xFF, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF,
-    0xFF, 0xF0, 0xFF, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF, 0xFF, 0xF0, 0x7F, 0xFF, 0xFF, 0xF0, 0x00, 0x00,
-    0x1F, 0xE0, 0x00, 0x00, 0x3F, 0xC0, 0x00, 0x00, 0x7F, 0x80, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00,
-    0xFF, 0x00, 0x00, 0x01, 0xFE, 0x00, 0x00, 0x03, 0xFC, 0x00, 0x00, 0x03, 0xFC, 0x00, 0x00, 0x07,
-    0xF8, 0x00, 0x00, 0x07, 0xF8, 0x00, 0x00, 0x0F, 0xF0, 0x00, 0x00, 0x0F, 0xF0, 0x00, 0x00, 0x1F,
-    0xE0, 0x00, 0x00, 0x1F, 0xE0, 0x00, 0x00, 0x3F, 0xC0, 0x00, 0x00, 0x3F, 0xC0, 0x00, 0x00, 0x3F,
-    0xC0, 0x00, 0x00, 0x7F, 0x80, 0x00, 0x00, 0x7F, 0x80, 0x00, 0x00, 0x7F, 0x80, 0x00, 0x00, 0xFF,
-    0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x01, 0xFF, 0x00, 0x00, 0x01, 0xFE,
-    0x00, 0x00, 0x01, 0xFE, 0x00, 0x00, 0x01, 0xFE, 0x00, 0x00, 0x01, 0xFE, 0x00, 0x00, 0x01, 0xFE,
-    0x00, 0x00, 0x03, 0xFE, 0x00, 0x00, 0x03, 0xFE, 0x00, 0x00, 0x03, 0xFC, 0x00, 0x00, 0x01, 0xF8,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7F, 0xF8, 0x00, 0x03, 0xFF, 0xFE, 0x00, 0x07, 0xFF,
-    0xFF, 0x80, 0x0F, 0xFF, 0xFF, 0xC0, 0x1F, 0xFF, 0xFF, 0xE0, 0x3F, 0xFF, 0xFF, 0xE0, 0x3F, 0xF0,
-    0x7F, 0xF0, 0x7F, 0xC0, 0x1F, 0xF0, 0x7F, 0x80, 0x0F, 0xF0, 0x7F, 0x80, 0x07, 0xF0, 0x7F, 0x80,
-    0x07, 0xF0, 0x7F, 0x80, 0x07, 0xF0, 0x7F, 0x80, 0x07, 0xF0, 0x7F, 0x80, 0x0F, 0xF0, 0x3F, 0xC0,
-    0x1F, 0xF0, 0x3F, 0xF0, 0x7F, 0xE0, 0x1F, 0xFF, 0xFF, 0xC0, 0x0F, 0xFF, 0xFF, 0x80, 0x03, 0xFF,
-    0xFE, 0x00, 0x03, 0xFF, 0xFE, 0x00, 0x0F, 0xFF, 0xFF, 0x80, 0x1F, 0xFF, 0xFF, 0xC0, 0x3F, 0xF0,
-    0x3F, 0xE0, 0x7F, 0xC0, 0x1F, 0xF0, 0x7F, 0x80, 0x0F, 0xF8, 0xFF, 0x00, 0x07, 0xF8, 0xFF, 0x00,
-    0x07, 0xF8, 0xFF, 0x00, 0x03, 0xF8, 0xFF, 0x00, 0x03, 0xF8, 0xFF, 0x00, 0x07, 0xF8, 0xFF, 0x00,
-    0x07, 0xF8, 0xFF, 0x80, 0x0F, 0xF8, 0xFF, 0xC0, 0x1F, 0xF8, 0x7F, 0xF0, 0x7F, 0xF8, 0x7F, 0xFF,
-    0xFF, 0xF0, 0x3F, 0xFF, 0xFF, 0xE0, 0x1F, 0xFF, 0xFF, 0xC0, 0x0F, 0xFF, 0xFF, 0x80, 0x03, 0xFF,
-    0xFE, 0x00, 0x00, 0xFF, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7F,
-    0xF8, 0x00, 0x01, 0xFF, 0xFE, 0x00, 0x07, 0xFF, 0xFF, 0x00, 0x0F, 0xFF, 0xFF, 0xC0, 0x1F, 0xFF,
-    0xFF, 0xE0, 0x1F, 0xFF, 0xFF, 0xE0, 0x3F, 0xF8, 0x7F, 0xF0, 0x3F, 0xE0, 0x1F, 0xF8, 0x7F, 0xC0,
-    0x0F, 0xF8, 0x7F, 0x80, 0x07, 0xF8, 0x7F, 0x80, 0x07, 0xFC, 0xFF, 0x00, 0x07, 0xFC, 0xFF, 0x00,
-    0x03, 0xFC, 0xFF, 0x00, 0x03, 0xFE, 0xFF, 0x00, 0x03, 0xFE, 0xFF, 0x00, 0x07, 0xFE, 0xFF, 0x80,
-    0x07, 0xFE, 0x7F, 0xC0, 0x0F, 0xFE, 0x7F, 0xC0, 0x1F, 0xFE, 0x7F, 0xF0, 0x3F, 0xFE, 0x3F, 0xFF,
-    0xFF, 0xFE, 0x3F, 0xFF, 0xFF, 0xFE, 0x1F, 0xFF, 0xFF, 0xFC, 0x0F, 0xFF, 0xFB, 0xFC, 0x07, 0xFF,
-    0xF3, 0xFC, 0x01, 0xFF, 0xC7, 0xFC, 0x00, 0x0E, 0x07, 0xF8, 0x00, 0x00, 0x07, 0xF8, 0x00, 0x00,
-    0x0F, 0xF8, 0x00, 0x00, 0x1F, 0xF0, 0x00, 0x00, 0x3F, 0xF0, 0x00, 0x00, 0x7F, 0xE0, 0x00, 0x01,
-    0xFF, 0xC0, 0x07, 0xFF, 0xFF, 0xC0, 0x0F, 0xFF, 0xFF, 0x80, 0x0F, 0xFF, 0xFF, 0x00, 0x0F, 0xFF,
-    0xFE, 0x00, 0x0F, 0xFF, 0xF8, 0x00, 0x0F, 0xFF, 0xE0, 0x00, 0x07, 0xFF, 0x80, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x3F, 0x00, 0x7F, 0x80, 0x7F, 0x80, 0x7F, 0x80, 0x7F, 0x80, 0x7F, 0x80,
-    0x7F, 0x80, 0x3F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3F, 0x00, 0x7F, 0x80,
-    0x7F, 0x80, 0x7F, 0x80, 0x7F, 0x80, 0x7F, 0x80, 0x7F, 0x80, 0x3F, 0x00, 0x00, 0x00, 0x7F, 0xFF,
-    0xE0, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF, 0xF0,
-    0x7F, 0xFF, 0xE0,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F, 0xFC, 0x00, 0x00, 0x00, 0x7F, 0xFF, 0x00, 0x00, 0x01, 0xFF, 0xFF, 0xC0,
+    0x00, 0x03, 0xFF, 0xFF, 0xE0, 0x00, 0x07, 0xFF, 0xFF, 0xF0, 0x00, 0x0F, 0xFF, 0xFF, 0xF8, 0x00, 0x0F, 0xFF, 0xFF,
+    0xF8, 0x00, 0x1F, 0xF8, 0x0F, 0xFC, 0x00, 0x1F, 0xF0, 0x07, 0xFE, 0x00, 0x3F, 0xE0, 0x03, 0xFE, 0x00, 0x3F, 0xC0,
+    0x01, 0xFE, 0x00, 0x7F, 0xC0, 0x01, 0xFF, 0x00, 0x7F, 0xC0, 0x00, 0xFF, 0x00, 0x7F, 0x80, 0x00, 0xFF, 0x00, 0x7F,
+    0x80, 0x00, 0xFF, 0x00, 0xFF, 0x80, 0x00, 0xFF, 0x80, 0xFF, 0x80, 0x00, 0xFF, 0x80, 0xFF, 0x80, 0x00, 0xFF, 0x80,
+    0xFF, 0x80, 0x00, 0x7F, 0x80, 0xFF, 0x80, 0x00, 0x7F, 0x80, 0xFF, 0x80, 0x00, 0x7F, 0x80, 0xFF, 0x80, 0x00, 0xFF,
+    0x80, 0xFF, 0x80, 0x00, 0xFF, 0x80, 0xFF, 0x80, 0x00, 0xFF, 0x80, 0xFF, 0x80, 0x00, 0xFF, 0x80, 0x7F, 0x80, 0x00,
+    0xFF, 0x00, 0x7F, 0x80, 0x00, 0xFF, 0x00, 0x7F, 0xC0, 0x00, 0xFF, 0x00, 0x7F, 0xC0, 0x01, 0xFF, 0x00, 0x3F, 0xC0,
+    0x01, 0xFE, 0x00, 0x3F, 0xE0, 0x03, 0xFE, 0x00, 0x1F, 0xF0, 0x07, 0xFC, 0x00, 0x1F, 0xF8, 0x0F, 0xFC, 0x00, 0x0F,
+    0xFF, 0xFF, 0xF8, 0x00, 0x0F, 0xFF, 0xFF, 0xF8, 0x00, 0x07, 0xFF, 0xFF, 0xF0, 0x00, 0x03, 0xFF, 0xFF, 0xE0, 0x00,
+    0x01, 0xFF, 0xFF, 0xC0, 0x00, 0x00, 0x7F, 0xFF, 0x00, 0x00, 0x00, 0x1F, 0xFC, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x1E, 0x00, 0x3F, 0x00, 0x7F, 0x01, 0xFF, 0x03, 0xFF, 0x1F, 0xFF, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0x7F, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00,
+    0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF,
+    0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00,
+    0xFF, 0x00, 0xFF, 0x00, 0x7E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7F, 0xF0, 0x00, 0x01, 0xFF, 0xFC, 0x00, 0x07, 0xFF,
+    0xFF, 0x00, 0x0F, 0xFF, 0xFF, 0x80, 0x1F, 0xFF, 0xFF, 0xC0, 0x3F, 0xFF, 0xFF, 0xE0, 0x3F, 0xF0, 0xFF, 0xE0, 0x7F,
+    0xC0, 0x3F, 0xF0, 0x7F, 0x80, 0x1F, 0xF0, 0xFF, 0x80, 0x0F, 0xF0, 0xFF, 0x00, 0x0F, 0xF0, 0xFF, 0x00, 0x0F, 0xF0,
+    0x7E, 0x00, 0x0F, 0xF0, 0x00, 0x00, 0x0F, 0xF0, 0x00, 0x00, 0x0F, 0xF0, 0x00, 0x00, 0x0F, 0xF0, 0x00, 0x00, 0x1F,
+    0xF0, 0x00, 0x00, 0x1F, 0xF0, 0x00, 0x00, 0x3F, 0xE0, 0x00, 0x00, 0x7F, 0xE0, 0x00, 0x00, 0xFF, 0xC0, 0x00, 0x01,
+    0xFF, 0x80, 0x00, 0x03, 0xFF, 0x00, 0x00, 0x07, 0xFE, 0x00, 0x00, 0x0F, 0xFC, 0x00, 0x00, 0x3F, 0xF8, 0x00, 0x00,
+    0x7F, 0xF0, 0x00, 0x00, 0xFF, 0xE0, 0x00, 0x01, 0xFF, 0xC0, 0x00, 0x03, 0xFF, 0x80, 0x00, 0x07, 0xFF, 0x00, 0x00,
+    0x0F, 0xFC, 0x00, 0x00, 0x1F, 0xF8, 0x00, 0x00, 0x3F, 0xFF, 0xFF, 0xF0, 0x7F, 0xFF, 0xFF, 0xF8, 0xFF, 0xFF, 0xFF,
+    0xF8, 0xFF, 0xFF, 0xFF, 0xF8, 0xFF, 0xFF, 0xFF, 0xF8, 0xFF, 0xFF, 0xFF, 0xF8, 0x7F, 0xFF, 0xFF, 0xF0, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x7F, 0xF8, 0x00, 0x01, 0xFF, 0xFE, 0x00, 0x03, 0xFF, 0xFF, 0x80, 0x07, 0xFF, 0xFF, 0xC0, 0x0F,
+    0xFF, 0xFF, 0xE0, 0x1F, 0xFF, 0xFF, 0xF0, 0x3F, 0xF8, 0x7F, 0xF0, 0x3F, 0xE0, 0x1F, 0xF8, 0x3F, 0xC0, 0x0F, 0xF8,
+    0x3F, 0x80, 0x07, 0xF8, 0x3F, 0x80, 0x07, 0xF8, 0x1F, 0x00, 0x07, 0xF8, 0x00, 0x00, 0x07, 0xF8, 0x00, 0x00, 0x07,
+    0xF8, 0x00, 0x00, 0x0F, 0xF0, 0x00, 0x00, 0x1F, 0xF0, 0x00, 0x1F, 0xFF, 0xE0, 0x00, 0x3F, 0xFF, 0xC0, 0x00, 0x3F,
+    0xFF, 0x80, 0x00, 0x3F, 0xFE, 0x00, 0x00, 0x3F, 0xFF, 0x80, 0x00, 0x3F, 0xFF, 0xC0, 0x00, 0x1F, 0xFF, 0xE0, 0x00,
+    0x00, 0x3F, 0xF0, 0x00, 0x00, 0x0F, 0xF8, 0x00, 0x00, 0x07, 0xF8, 0x00, 0x00, 0x07, 0xFC, 0x00, 0x00, 0x03, 0xFC,
+    0x3E, 0x00, 0x03, 0xFC, 0x7F, 0x00, 0x07, 0xFC, 0x7F, 0x80, 0x07, 0xFC, 0x7F, 0x80, 0x07, 0xF8, 0x7F, 0xC0, 0x1F,
+    0xF8, 0x3F, 0xF0, 0x7F, 0xF8, 0x3F, 0xFF, 0xFF, 0xF0, 0x1F, 0xFF, 0xFF, 0xE0, 0x0F, 0xFF, 0xFF, 0xC0, 0x07, 0xFF,
+    0xFF, 0x80, 0x03, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7F, 0xC0, 0x00,
+    0x00, 0x00, 0xFF, 0xE0, 0x00, 0x00, 0x00, 0xFF, 0xE0, 0x00, 0x00, 0x01, 0xFF, 0xE0, 0x00, 0x00, 0x03, 0xFF, 0xE0,
+    0x00, 0x00, 0x07, 0xFF, 0xE0, 0x00, 0x00, 0x07, 0xFF, 0xE0, 0x00, 0x00, 0x0F, 0xFF, 0xE0, 0x00, 0x00, 0x1F, 0xFF,
+    0xE0, 0x00, 0x00, 0x1F, 0xFF, 0xE0, 0x00, 0x00, 0x3F, 0xDF, 0xE0, 0x00, 0x00, 0x7F, 0xDF, 0xE0, 0x00, 0x00, 0x7F,
+    0x9F, 0xE0, 0x00, 0x00, 0xFF, 0x1F, 0xE0, 0x00, 0x01, 0xFF, 0x1F, 0xE0, 0x00, 0x01, 0xFE, 0x1F, 0xE0, 0x00, 0x03,
+    0xFC, 0x1F, 0xE0, 0x00, 0x07, 0xFC, 0x1F, 0xE0, 0x00, 0x07, 0xF8, 0x1F, 0xE0, 0x00, 0x0F, 0xF0, 0x1F, 0xE0, 0x00,
+    0x1F, 0xE0, 0x1F, 0xE0, 0x00, 0x3F, 0xE0, 0x1F, 0xE0, 0x00, 0x3F, 0xC0, 0x1F, 0xE0, 0x00, 0x7F, 0x80, 0x1F, 0xE0,
+    0x00, 0xFF, 0x80, 0x1F, 0xE0, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0xFF, 0xFF, 0xFF,
+    0xFF, 0x80, 0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0x7F, 0xFF,
+    0xFF, 0xFF, 0x00, 0x00, 0x00, 0x1F, 0xE0, 0x00, 0x00, 0x00, 0x1F, 0xE0, 0x00, 0x00, 0x00, 0x1F, 0xE0, 0x00, 0x00,
+    0x00, 0x1F, 0xE0, 0x00, 0x00, 0x00, 0x1F, 0xE0, 0x00, 0x00, 0x00, 0x1F, 0xE0, 0x00, 0x00, 0x00, 0x1F, 0xE0, 0x00,
+    0x00, 0x00, 0x0F, 0xC0, 0x00, 0x07, 0xFF, 0xFF, 0xC0, 0x0F, 0xFF, 0xFF, 0xE0, 0x0F, 0xFF, 0xFF, 0xE0, 0x0F, 0xFF,
+    0xFF, 0xE0, 0x0F, 0xFF, 0xFF, 0xE0, 0x0F, 0xFF, 0xFF, 0xE0, 0x1F, 0xFF, 0xFF, 0xC0, 0x1F, 0xC0, 0x00, 0x00, 0x1F,
+    0xC0, 0x00, 0x00, 0x1F, 0xC0, 0x00, 0x00, 0x1F, 0x80, 0x00, 0x00, 0x1F, 0x80, 0x00, 0x00, 0x1F, 0x80, 0x00, 0x00,
+    0x3F, 0x87, 0xF8, 0x00, 0x3F, 0x9F, 0xFE, 0x00, 0x3F, 0xBF, 0xFF, 0x80, 0x3F, 0xFF, 0xFF, 0xC0, 0x3F, 0xFF, 0xFF,
+    0xE0, 0x3F, 0xFF, 0xFF, 0xF0, 0x7F, 0xFF, 0xFF, 0xF0, 0x7F, 0xF0, 0x1F, 0xF8, 0x7F, 0xC0, 0x0F, 0xF8, 0x3F, 0x80,
+    0x07, 0xFC, 0x00, 0x00, 0x07, 0xFC, 0x00, 0x00, 0x03, 0xFC, 0x00, 0x00, 0x03, 0xFC, 0x00, 0x00, 0x03, 0xFC, 0x00,
+    0x00, 0x03, 0xFC, 0x3E, 0x00, 0x03, 0xFC, 0x7F, 0x00, 0x03, 0xFC, 0x7F, 0x80, 0x07, 0xF8, 0x7F, 0x80, 0x0F, 0xF8,
+    0x7F, 0xC0, 0x1F, 0xF8, 0x3F, 0xF0, 0x7F, 0xF0, 0x1F, 0xFF, 0xFF, 0xF0, 0x1F, 0xFF, 0xFF, 0xE0, 0x0F, 0xFF, 0xFF,
+    0xC0, 0x07, 0xFF, 0xFF, 0x80, 0x01, 0xFF, 0xFE, 0x00, 0x00, 0x7F, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x03, 0xFF, 0xC0, 0x00, 0x0F, 0xFF, 0xE0, 0x00, 0x3F, 0xFF, 0xE0, 0x00, 0x7F, 0xFF, 0xE0, 0x01,
+    0xFF, 0xFF, 0xE0, 0x03, 0xFF, 0xFF, 0xE0, 0x07, 0xFF, 0xFF, 0xC0, 0x07, 0xFF, 0x00, 0x00, 0x0F, 0xFC, 0x00, 0x00,
+    0x1F, 0xF8, 0x00, 0x00, 0x1F, 0xF0, 0x00, 0x00, 0x3F, 0xE0, 0x00, 0x00, 0x3F, 0xE0, 0x00, 0x00, 0x3F, 0xC0, 0xE0,
+    0x00, 0x7F, 0xC7, 0xFF, 0x00, 0x7F, 0x9F, 0xFF, 0xC0, 0x7F, 0xBF, 0xFF, 0xE0, 0x7F, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF,
+    0xFF, 0xF8, 0xFF, 0xFF, 0xFF, 0xF8, 0xFF, 0xF8, 0x1F, 0xFC, 0xFF, 0xF0, 0x07, 0xFC, 0xFF, 0xE0, 0x03, 0xFC, 0xFF,
+    0xC0, 0x03, 0xFE, 0xFF, 0xC0, 0x01, 0xFE, 0xFF, 0xC0, 0x01, 0xFE, 0x7F, 0x80, 0x01, 0xFE, 0x7F, 0x80, 0x01, 0xFE,
+    0x7F, 0xC0, 0x01, 0xFE, 0x7F, 0xC0, 0x01, 0xFE, 0x3F, 0xC0, 0x03, 0xFC, 0x3F, 0xE0, 0x07, 0xFC, 0x3F, 0xF0, 0x0F,
+    0xFC, 0x1F, 0xFC, 0x3F, 0xF8, 0x0F, 0xFF, 0xFF, 0xF0, 0x0F, 0xFF, 0xFF, 0xF0, 0x07, 0xFF, 0xFF, 0xE0, 0x01, 0xFF,
+    0xFF, 0xC0, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0x3F, 0xFC, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7F, 0xFF, 0xFF, 0xE0, 0xFF,
+    0xFF, 0xFF, 0xF0, 0xFF, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF, 0xFF, 0xF0,
+    0x7F, 0xFF, 0xFF, 0xF0, 0x00, 0x00, 0x1F, 0xE0, 0x00, 0x00, 0x3F, 0xC0, 0x00, 0x00, 0x7F, 0x80, 0x00, 0x00, 0xFF,
+    0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x01, 0xFE, 0x00, 0x00, 0x03, 0xFC, 0x00, 0x00, 0x03, 0xFC, 0x00, 0x00, 0x07,
+    0xF8, 0x00, 0x00, 0x07, 0xF8, 0x00, 0x00, 0x0F, 0xF0, 0x00, 0x00, 0x0F, 0xF0, 0x00, 0x00, 0x1F, 0xE0, 0x00, 0x00,
+    0x1F, 0xE0, 0x00, 0x00, 0x3F, 0xC0, 0x00, 0x00, 0x3F, 0xC0, 0x00, 0x00, 0x3F, 0xC0, 0x00, 0x00, 0x7F, 0x80, 0x00,
+    0x00, 0x7F, 0x80, 0x00, 0x00, 0x7F, 0x80, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00,
+    0x00, 0x01, 0xFF, 0x00, 0x00, 0x01, 0xFE, 0x00, 0x00, 0x01, 0xFE, 0x00, 0x00, 0x01, 0xFE, 0x00, 0x00, 0x01, 0xFE,
+    0x00, 0x00, 0x01, 0xFE, 0x00, 0x00, 0x03, 0xFE, 0x00, 0x00, 0x03, 0xFE, 0x00, 0x00, 0x03, 0xFC, 0x00, 0x00, 0x01,
+    0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7F, 0xF8, 0x00, 0x03, 0xFF, 0xFE, 0x00, 0x07, 0xFF, 0xFF, 0x80,
+    0x0F, 0xFF, 0xFF, 0xC0, 0x1F, 0xFF, 0xFF, 0xE0, 0x3F, 0xFF, 0xFF, 0xE0, 0x3F, 0xF0, 0x7F, 0xF0, 0x7F, 0xC0, 0x1F,
+    0xF0, 0x7F, 0x80, 0x0F, 0xF0, 0x7F, 0x80, 0x07, 0xF0, 0x7F, 0x80, 0x07, 0xF0, 0x7F, 0x80, 0x07, 0xF0, 0x7F, 0x80,
+    0x07, 0xF0, 0x7F, 0x80, 0x0F, 0xF0, 0x3F, 0xC0, 0x1F, 0xF0, 0x3F, 0xF0, 0x7F, 0xE0, 0x1F, 0xFF, 0xFF, 0xC0, 0x0F,
+    0xFF, 0xFF, 0x80, 0x03, 0xFF, 0xFE, 0x00, 0x03, 0xFF, 0xFE, 0x00, 0x0F, 0xFF, 0xFF, 0x80, 0x1F, 0xFF, 0xFF, 0xC0,
+    0x3F, 0xF0, 0x3F, 0xE0, 0x7F, 0xC0, 0x1F, 0xF0, 0x7F, 0x80, 0x0F, 0xF8, 0xFF, 0x00, 0x07, 0xF8, 0xFF, 0x00, 0x07,
+    0xF8, 0xFF, 0x00, 0x03, 0xF8, 0xFF, 0x00, 0x03, 0xF8, 0xFF, 0x00, 0x07, 0xF8, 0xFF, 0x00, 0x07, 0xF8, 0xFF, 0x80,
+    0x0F, 0xF8, 0xFF, 0xC0, 0x1F, 0xF8, 0x7F, 0xF0, 0x7F, 0xF8, 0x7F, 0xFF, 0xFF, 0xF0, 0x3F, 0xFF, 0xFF, 0xE0, 0x1F,
+    0xFF, 0xFF, 0xC0, 0x0F, 0xFF, 0xFF, 0x80, 0x03, 0xFF, 0xFE, 0x00, 0x00, 0xFF, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x7F, 0xF8, 0x00, 0x01, 0xFF, 0xFE, 0x00, 0x07, 0xFF, 0xFF, 0x00, 0x0F, 0xFF, 0xFF,
+    0xC0, 0x1F, 0xFF, 0xFF, 0xE0, 0x1F, 0xFF, 0xFF, 0xE0, 0x3F, 0xF8, 0x7F, 0xF0, 0x3F, 0xE0, 0x1F, 0xF8, 0x7F, 0xC0,
+    0x0F, 0xF8, 0x7F, 0x80, 0x07, 0xF8, 0x7F, 0x80, 0x07, 0xFC, 0xFF, 0x00, 0x07, 0xFC, 0xFF, 0x00, 0x03, 0xFC, 0xFF,
+    0x00, 0x03, 0xFE, 0xFF, 0x00, 0x03, 0xFE, 0xFF, 0x00, 0x07, 0xFE, 0xFF, 0x80, 0x07, 0xFE, 0x7F, 0xC0, 0x0F, 0xFE,
+    0x7F, 0xC0, 0x1F, 0xFE, 0x7F, 0xF0, 0x3F, 0xFE, 0x3F, 0xFF, 0xFF, 0xFE, 0x3F, 0xFF, 0xFF, 0xFE, 0x1F, 0xFF, 0xFF,
+    0xFC, 0x0F, 0xFF, 0xFB, 0xFC, 0x07, 0xFF, 0xF3, 0xFC, 0x01, 0xFF, 0xC7, 0xFC, 0x00, 0x0E, 0x07, 0xF8, 0x00, 0x00,
+    0x07, 0xF8, 0x00, 0x00, 0x0F, 0xF8, 0x00, 0x00, 0x1F, 0xF0, 0x00, 0x00, 0x3F, 0xF0, 0x00, 0x00, 0x7F, 0xE0, 0x00,
+    0x01, 0xFF, 0xC0, 0x07, 0xFF, 0xFF, 0xC0, 0x0F, 0xFF, 0xFF, 0x80, 0x0F, 0xFF, 0xFF, 0x00, 0x0F, 0xFF, 0xFE, 0x00,
+    0x0F, 0xFF, 0xF8, 0x00, 0x0F, 0xFF, 0xE0, 0x00, 0x07, 0xFF, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3F,
+    0x00, 0x7F, 0x80, 0x7F, 0x80, 0x7F, 0x80, 0x7F, 0x80, 0x7F, 0x80, 0x7F, 0x80, 0x3F, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x3F, 0x00, 0x7F, 0x80, 0x7F, 0x80, 0x7F, 0x80, 0x7F, 0x80, 0x7F, 0x80, 0x7F, 0x80, 0x3F, 0x00, 0x00, 0x00,
+    0x7F, 0xFF, 0xE0, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF, 0xF0, 0x7F,
+    0xFF, 0xE0,
 };
 static const ZenixClockGlyph kZenixClockGlyphs[12] = {
-    {'0', 33, 42, 2, 41, 37, 0},
-    {'1', 16, 40, 2, 40, 23, 210},
-    {'2', 29, 41, 3, 41, 35, 290},
-    {'3', 30, 42, 3, 41, 36, 454},
-    {'4', 33, 40, 2, 40, 38, 622},
-    {'5', 30, 41, 3, 40, 36, 822},
-    {'6', 31, 42, 3, 41, 37, 986},
-    {'7', 28, 40, 2, 40, 32, 1154},
-    {'8', 29, 42, 3, 41, 35, 1314},
-    {'9', 31, 42, 3, 41, 37, 1482},
-    {':', 9, 30, 4, 29, 18, 1650},
-    {'-', 20, 7, 6, 21, 32, 1710},
+    {'0', 33, 42, 2, 41, 37, 0},    {'1', 16, 40, 2, 40, 23, 210},  {'2', 29, 41, 3, 41, 35, 290},
+    {'3', 30, 42, 3, 41, 36, 454},  {'4', 33, 40, 2, 40, 38, 622},  {'5', 30, 41, 3, 40, 36, 822},
+    {'6', 31, 42, 3, 41, 37, 986},  {'7', 28, 40, 2, 40, 32, 1154}, {'8', 29, 42, 3, 41, 35, 1314},
+    {'9', 31, 42, 3, 41, 37, 1482}, {':', 9, 30, 4, 29, 18, 1650},  {'-', 20, 7, 6, 21, 32, 1710},
 };
 static void drawZenixHugeClock(const GfxRenderer& renderer, const int x, const int topY, const char* text) {
   if (!text || !text[0]) return;
@@ -1817,7 +1820,8 @@ static void drawZenixHugeClock(const GfxRenderer& renderer, const int x, const i
       int runStart = -1;
       for (int x2 = 0; x2 <= g->w; ++x2) {
         const bool on = (x2 < g->w) && ((kZenixClockBitmap[rowOff + (x2 >> 3)] & (0x80 >> (x2 & 7))) != 0);
-        if (on && runStart < 0) runStart = x2;
+        if (on && runStart < 0)
+          runStart = x2;
         else if (!on && runStart >= 0) {
           renderer.fillRect(gx + runStart, gy + y, x2 - runStart, 1, true);
           runStart = -1;
@@ -1841,7 +1845,7 @@ void HomeActivity::renderZenixDashboard() {
   const char* dayName = "";
   const time_t nowSec = X4ProRuntime::wallClockNow();
   if (X4ProRuntime::isRtcValid(nowSec)) {
-    struct tm localTm {};
+    struct tm localTm{};
     localtime_r(&nowSec, &localTm);
     snprintf(clockBuf, sizeof(clockBuf), "%02d:%02d", localTm.tm_hour, localTm.tm_min);
     snprintf(dateBuf, sizeof(dateBuf), "%02d/%02d", localTm.tm_mday, localTm.tm_mon + 1);
@@ -1857,7 +1861,7 @@ void HomeActivity::renderZenixDashboard() {
       const int wx = 202, wy = 52;
       bool isNightWx = false;
       if (X4ProRuntime::isRtcValid(nowSec)) {
-        struct tm wxTm {};
+        struct tm wxTm{};
         localtime_r(&nowSec, &wxTm);
         isNightWx = (wxTm.tm_hour < 6 || wxTm.tm_hour >= 18);
       }
@@ -1905,10 +1909,8 @@ void HomeActivity::renderZenixDashboard() {
   {
     const auto& stTop = X4ProRuntime::state();
     if (stTop.pomoRunning && stTop.pomoMinutes > 0) {
-      static const uint16_t kZenixPomoIcon12[12] = {
-          0x0F0, 0x060, 0x39C, 0x666, 0xC63, 0xC63,
-          0xC73, 0xC13, 0x606, 0x39C, 0x0F0, 0x000
-      };
+      static const uint16_t kZenixPomoIcon12[12] = {0x0F0, 0x060, 0x39C, 0x666, 0xC63, 0xC63,
+                                                    0xC73, 0xC13, 0x606, 0x39C, 0x0F0, 0x000};
       const int32_t sec = std::max<int32_t>(0, stTop.pomoRemainSec);
       char pBuf[16];
       snprintf(pBuf, sizeof(pBuf), "%02d:%02d", static_cast<int>(sec / 60), static_cast<int>(sec % 60));
@@ -2013,8 +2015,7 @@ void HomeActivity::renderZenixDashboard() {
     renderer.drawText(UI_10_FONT_ID, tx, progTxtY, pShort.c_str(), true);
 
     renderer.fillRoundedRect(btnX, btnY, btnW, btnH, 20, Color::Black);
-    drawZenixPillText(renderer, UI_12_FONT_ID, btnX, btnY, btnW, btnH, "Đọc tiếp >", false,
-                      EpdFontFamily::BOLD);
+    drawZenixPillText(renderer, UI_12_FONT_ID, btnX, btnY, btnW, btnH, "Đọc tiếp >", false, EpdFontFamily::BOLD);
   } else {
     renderer.drawCenteredText(UI_12_FONT_ID, cardY + 96, "Chưa có sách đang đọc", true);
   }
@@ -2079,10 +2080,9 @@ void HomeActivity::renderZenixDashboard() {
   // Plump rounded 18x18 refresh icon right next to "NÊN ĐỌC" — tap header/icon to shuffle 2 new books
   {
     static const uint32_t kZenixRefreshIcon18[18] = {
-    0x00000, 0x00000, 0x00320, 0x01FE0, 0x03FF0, 0x070F0,
-    0x06078, 0x0E000, 0x0C000, 0x0C008, 0x0E018, 0x0E018,
-    0x07038, 0x03CF0, 0x01FE0, 0x00F80, 0x00000, 0x00000,
-};
+        0x00000, 0x00000, 0x00320, 0x01FE0, 0x03FF0, 0x070F0, 0x06078, 0x0E000, 0x0C000,
+        0x0C008, 0x0E018, 0x0E018, 0x07038, 0x03CF0, 0x01FE0, 0x00F80, 0x00000, 0x00000,
+    };
     const int hdrTw = renderer.getTextWidth(UI_10_FONT_ID, sugHdrLbl, EpdFontFamily::BOLD);
     const int hdrLh = zenixLineH(renderer, UI_10_FONT_ID);
     const int iconX = 16 + hdrTw + 8;
@@ -2119,252 +2119,255 @@ void HomeActivity::renderZenixDashboard() {
         curDayKey = 1337u;
       }
     }
-    const bool usePickCache = !gZenixPickCacheDirty &&
-                              gZenixPickCacheCurPath == recentBooks[0].path &&
-                              gZenixPickCacheDayKey == curDayKey &&
-                              gZenixPickCacheSalt == gZenixPickSalt;
+    const bool usePickCache = !gZenixPickCacheDirty && gZenixPickCacheCurPath == recentBooks[0].path &&
+                              gZenixPickCacheDayKey == curDayKey && gZenixPickCacheSalt == gZenixPickSalt;
     if (usePickCache) {
       for (int i = 0; i < 2; ++i) {
         pickedOk[i] = gZenixPickCache[i].ok;
         if (pickedOk[i]) {
-          pickedBooks[i] = {gZenixPickCache[i].path, gZenixPickCache[i].title,
-                            gZenixPickCache[i].author, gZenixPickCache[i].genre,
-                            gZenixPickCache[i].coverBmpPath};
+          pickedBooks[i] = {gZenixPickCache[i].path, gZenixPickCache[i].title, gZenixPickCache[i].author,
+                            gZenixPickCache[i].genre, gZenixPickCache[i].coverBmpPath};
         }
       }
     } else {
-    // Load /.crosspoint/genres.tsv (cached EPUB <dc:subject> tags from Library "Thể loại" tab)
-    auto loadGenreTagsMap = []() -> std::unordered_map<std::string, std::string> {
-      std::unordered_map<std::string, std::string> map;
-      HalFile gf;
-      if (!Storage.openFileForRead("HOM", "/.crosspoint/genres.tsv", gf)) return map;
-      std::string line;
-      char chunk[256];
-      while (gf.available()) {
-        const int n = gf.read(chunk, sizeof(chunk));
-        if (n <= 0) break;
-        for (int i = 0; i < n; ++i) {
-          const char ch = chunk[i];
-          if (ch == '\r') continue;
-          if (ch == '\n') {
-            const size_t tab = line.find('\t');
-            if (tab != std::string::npos && tab > 0) map[line.substr(0, tab)] = line.substr(tab + 1);
-            line.clear();
-          } else if (line.size() < 512) {
-            line.push_back(ch);
+      // Load /.crosspoint/genres.tsv (cached EPUB <dc:subject> tags from Library "Thể loại" tab)
+      auto loadGenreTagsMap = []() -> std::unordered_map<std::string, std::string> {
+        std::unordered_map<std::string, std::string> map;
+        HalFile gf;
+        if (!Storage.openFileForRead("HOM", "/.crosspoint/genres.tsv", gf)) return map;
+        std::string line;
+        char chunk[256];
+        while (gf.available()) {
+          const int n = gf.read(chunk, sizeof(chunk));
+          if (n <= 0) break;
+          for (int i = 0; i < n; ++i) {
+            const char ch = chunk[i];
+            if (ch == '\r') continue;
+            if (ch == '\n') {
+              const size_t tab = line.find('\t');
+              if (tab != std::string::npos && tab > 0) map[line.substr(0, tab)] = line.substr(tab + 1);
+              line.clear();
+            } else if (line.size() < 512) {
+              line.push_back(ch);
+            }
           }
         }
-      }
-      if (!line.empty()) {
-        const size_t tab = line.find('\t');
-        if (tab != std::string::npos && tab > 0) map[line.substr(0, tab)] = line.substr(tab + 1);
-      }
-      gf.close();
-      return map;
-    };
-    auto splitTags = [](const std::string& joined) -> std::vector<std::string> {
-      std::vector<std::string> out;
-      if (joined.empty()) return out;
-      size_t start = 0;
-      while (start <= joined.size()) {
-        const size_t sep = joined.find('|', start);
-        const std::string part = (sep == std::string::npos) ? joined.substr(start) : joined.substr(start, sep - start);
-        if (!part.empty()) out.push_back(part);
-        if (sep == std::string::npos) break;
-        start = sep + 1;
-      }
-      return out;
-    };
-    auto sharesAnyTag = [&](const std::vector<std::string>& a, const std::string& joinedB) -> bool {
-      if (a.empty() || joinedB.empty()) return false;
-      const auto b = splitTags(joinedB);
-      for (const auto& ta : a) {
-        for (const auto& tb : b) {
-          if (ta == tb) return true;
+        if (!line.empty()) {
+          const size_t tab = line.find('\t');
+          if (tab != std::string::npos && tab > 0) map[line.substr(0, tab)] = line.substr(tab + 1);
         }
-      }
-      return false;
-    };
-    auto genreFolder = [](const std::string& p) -> std::string {
-      const size_t lastSlash = p.rfind('/');
-      if (lastSlash == std::string::npos || lastSlash == 0) return "";
-      const std::string dir = p.substr(0, lastSlash);
-      if (dir == "/Books" || dir == "/books" || dir == "/Sach" || dir == "/sach" || dir == "/Ebooks" || dir == "/ebooks") {
-        return "";
-      }
-      return dir;
-    };
-    auto isHiddenSysTxt = [](const std::string& path) -> bool {
-      const size_t slash = path.find_last_of('/');
-      std::string name = (slash == std::string::npos) ? path : path.substr(slash + 1);
-      for (char& c : name) {
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-      }
-      return name == "notice.txt" || name == "crash_report.txt" || name == "my clippings.txt" ||
-             name == "license.txt" || name == "readme.txt";
-    };
-
-    // Build candidate pool from full LibraryIndex (fallback to recentBooks if index unavailable)
-    std::vector<ZenixSugCand> cands;
-    std::unordered_set<std::string> shelfPaths;
-    for (size_t i = 0; i < std::min<size_t>(4, recentBooks.size()); ++i) shelfPaths.insert(recentBooks[i].path);
-
-    library::LibraryIndexFile libIdx;
-    if (libIdx.open(library::libraryIndexPath())) {
-      const uint16_t total = libIdx.bookCount();
-      cands.reserve(std::min<size_t>(total, 256));
-      std::string path, title, author;
-      for (uint16_t r = 0; r < total; ++r) {
-        const uint16_t ord = libIdx.ordinalForRow(library::SortOrder::TitleAsc, r);
-        if (ord == 0xFFFF) continue;
-        library::ClixRecord rec{};
-        if (!libIdx.readRecord(ord, rec)) continue;
-        if (!libIdx.readPath(rec, path) || path.empty() || isHiddenSysTxt(path)) continue;
-        if (shelfPaths.count(path) > 0) continue;
-        if (X4ProRuntime::isBookFinished(path)) continue;
-        if (!libIdx.readTitle(rec, title) || title.empty()) libIdx.readName(rec, title);
-        if (!libIdx.readAuthor(rec, author)) author.clear();
-        cands.push_back({path, title, author, "", ""});
-      }
-      libIdx.close();
-    }
-    if (cands.empty()) {
-      const size_t startIdx = (recentBooks.size() > 4) ? 4 : 1;
-      for (size_t i = startIdx; i < recentBooks.size(); ++i) {
-        if (X4ProRuntime::isBookFinished(recentBooks[i].path)) continue;
-        cands.push_back({recentBooks[i].path, recentBooks[i].title, recentBooks[i].author, "", recentBooks[i].coverBmpPath});
-      }
-    }
-    if (cands.empty() && recentBooks.size() > 1) {
-      for (size_t i = 1; i < recentBooks.size(); ++i) {
-        cands.push_back({recentBooks[i].path, recentBooks[i].title, recentBooks[i].author, "", recentBooks[i].coverBmpPath});
-      }
-    }
-
-    if (!cands.empty()) {
-      // Deterministic daily seed mixed with gZenixPickSalt; if RTC isn't synced, mix millis() so it never freezes on 20260101
-      uint32_t seed = 2166136261u;
-      const time_t nowT = X4ProRuntime::wallClockNow();
-      uint32_t dayKey = 0u;
-      if (nowT > 1700000000) {
-        struct tm* lt = localtime(&nowT);
-        if (lt) dayKey = static_cast<uint32_t>((lt->tm_year + 1900) * 10000 + (lt->tm_mon + 1) * 100 + lt->tm_mday);
-      } else {
-        dayKey = static_cast<uint32_t>(millis() / 60000u) + 1337u;
-      }
-      seed ^= dayKey;
-      seed *= 16777619u;
-      seed ^= (gZenixPickSalt * 2654435761u);
-      seed *= 16777619u;
-      for (char c : recentBooks[0].path) {
-        seed ^= static_cast<uint8_t>(c);
-        seed *= 16777619u;
-      }
-      auto nextRand = [&]() -> uint32_t {
-        seed = seed * 1664525u + 1013904223u;
-        return seed;
+        gf.close();
+        return map;
       };
-      auto shuffleVec = [&](std::vector<int>& v) {
-        for (size_t i = v.size(); i > 1; --i) {
-          const size_t j = nextRand() % i;
-          std::swap(v[i - 1], v[j]);
+      auto splitTags = [](const std::string& joined) -> std::vector<std::string> {
+        std::vector<std::string> out;
+        if (joined.empty()) return out;
+        size_t start = 0;
+        while (start <= joined.size()) {
+          const size_t sep = joined.find('|', start);
+          const std::string part =
+              (sep == std::string::npos) ? joined.substr(start) : joined.substr(start, sep - start);
+          if (!part.empty()) out.push_back(part);
+          if (sep == std::string::npos) break;
+          start = sep + 1;
         }
+        return out;
+      };
+      auto sharesAnyTag = [&](const std::vector<std::string>& a, const std::string& joinedB) -> bool {
+        if (a.empty() || joinedB.empty()) return false;
+        const auto b = splitTags(joinedB);
+        for (const auto& ta : a) {
+          for (const auto& tb : b) {
+            if (ta == tb) return true;
+          }
+        }
+        return false;
+      };
+      auto genreFolder = [](const std::string& p) -> std::string {
+        const size_t lastSlash = p.rfind('/');
+        if (lastSlash == std::string::npos || lastSlash == 0) return "";
+        const std::string dir = p.substr(0, lastSlash);
+        if (dir == "/Books" || dir == "/books" || dir == "/Sach" || dir == "/sach" || dir == "/Ebooks" ||
+            dir == "/ebooks") {
+          return "";
+        }
+        return dir;
+      };
+      auto isHiddenSysTxt = [](const std::string& path) -> bool {
+        const size_t slash = path.find_last_of('/');
+        std::string name = (slash == std::string::npos) ? path : path.substr(slash + 1);
+        for (char& c : name) {
+          if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        return name == "notice.txt" || name == "crash_report.txt" || name == "my clippings.txt" ||
+               name == "license.txt" || name == "readme.txt";
       };
 
-      const auto genreMap = loadGenreTagsMap();
-      auto curGenreIt = genreMap.find(recentBooks[0].path);
-      const std::vector<std::string> curTags = (curGenreIt != genreMap.end()) ? splitTags(curGenreIt->second) : std::vector<std::string>{};
-      const std::string& curAuthor = recentBooks[0].author;
-      const std::string curFolder = genreFolder(recentBooks[0].path);
+      // Build candidate pool from full LibraryIndex (fallback to recentBooks if index unavailable)
+      std::vector<ZenixSugCand> cands;
+      std::unordered_set<std::string> shelfPaths;
+      for (size_t i = 0; i < std::min<size_t>(4, recentBooks.size()); ++i) shelfPaths.insert(recentBooks[i].path);
 
-      std::vector<int> aPool, gPool, anyPool;
-      for (size_t i = 0; i < cands.size(); ++i) {
-        const int idx = static_cast<int>(i);
-        anyPool.push_back(idx);
-        if (!curAuthor.empty() && cands[i].author == curAuthor) {
-          aPool.push_back(idx);
+      library::LibraryIndexFile libIdx;
+      if (libIdx.open(library::libraryIndexPath())) {
+        const uint16_t total = libIdx.bookCount();
+        cands.reserve(std::min<size_t>(total, 256));
+        std::string path, title, author;
+        for (uint16_t r = 0; r < total; ++r) {
+          const uint16_t ord = libIdx.ordinalForRow(library::SortOrder::TitleAsc, r);
+          if (ord == 0xFFFF) continue;
+          library::ClixRecord rec{};
+          if (!libIdx.readRecord(ord, rec)) continue;
+          if (!libIdx.readPath(rec, path) || path.empty() || isHiddenSysTxt(path)) continue;
+          if (shelfPaths.count(path) > 0) continue;
+          if (X4ProRuntime::isBookFinished(path)) continue;
+          if (!libIdx.readTitle(rec, title) || title.empty()) libIdx.readName(rec, title);
+          if (!libIdx.readAuthor(rec, author)) author.clear();
+          cands.push_back({path, title, author, "", ""});
         }
-        auto it = genreMap.find(cands[i].path);
-        if (!curTags.empty() && it != genreMap.end() && sharesAnyTag(curTags, it->second)) {
-          gPool.push_back(idx);
-        } else if (curTags.empty() && !curFolder.empty() && genreFolder(cands[i].path) == curFolder) {
-          gPool.push_back(idx);
+        libIdx.close();
+      }
+      if (cands.empty()) {
+        const size_t startIdx = (recentBooks.size() > 4) ? 4 : 1;
+        for (size_t i = startIdx; i < recentBooks.size(); ++i) {
+          if (X4ProRuntime::isBookFinished(recentBooks[i].path)) continue;
+          cands.push_back(
+              {recentBooks[i].path, recentBooks[i].title, recentBooks[i].author, "", recentBooks[i].coverBmpPath});
         }
       }
-      shuffleVec(aPool);
-      shuffleVec(gPool);
-      shuffleVec(anyPool);
-
-      auto pickFirst = [&](const std::vector<int>& pool, int avoidIdx) -> int {
-        for (int idx : pool) {
-          if (idx != avoidIdx) return idx;
+      if (cands.empty() && recentBooks.size() > 1) {
+        for (size_t i = 1; i < recentBooks.size(); ++i) {
+          cands.push_back(
+              {recentBooks[i].path, recentBooks[i].title, recentBooks[i].author, "", recentBooks[i].coverBmpPath});
         }
-        return -1;
-      };
-
-      // User rule: Slot 1 = same genre (fallback same author -> random);
-      //            Slot 2 = same author (fallback same genre -> random), never duplicating Slot 1.
-      int pIdx[2] = {-1, -1};
-      if (!gPool.empty()) {
-        pIdx[0] = gPool[0];
-      } else if (!aPool.empty()) {
-        pIdx[0] = aPool[0];
-      } else if (!anyPool.empty()) {
-        pIdx[0] = anyPool[0];
       }
 
-      if (pIdx[0] >= 0) {
-        const int cA = pickFirst(aPool, pIdx[0]);
-        if (cA >= 0) {
-          pIdx[1] = cA;
+      if (!cands.empty()) {
+        // Deterministic daily seed mixed with gZenixPickSalt; if RTC isn't synced, mix millis() so it never freezes on
+        // 20260101
+        uint32_t seed = 2166136261u;
+        const time_t nowT = X4ProRuntime::wallClockNow();
+        uint32_t dayKey = 0u;
+        if (nowT > 1700000000) {
+          struct tm* lt = localtime(&nowT);
+          if (lt) dayKey = static_cast<uint32_t>((lt->tm_year + 1900) * 10000 + (lt->tm_mon + 1) * 100 + lt->tm_mday);
         } else {
-          const int cG = pickFirst(gPool, pIdx[0]);
-          if (cG >= 0) {
-            pIdx[1] = cG;
-          } else {
-            const int cAny = pickFirst(anyPool, pIdx[0]);
-            if (cAny >= 0) {
-              pIdx[1] = cAny;
-            }
-          }
+          dayKey = static_cast<uint32_t>(millis() / 60000u) + 1337u;
         }
-      }
+        seed ^= dayKey;
+        seed *= 16777619u;
+        seed ^= (gZenixPickSalt * 2654435761u);
+        seed *= 16777619u;
+        for (char c : recentBooks[0].path) {
+          seed ^= static_cast<uint8_t>(c);
+          seed *= 16777619u;
+        }
+        auto nextRand = [&]() -> uint32_t {
+          seed = seed * 1664525u + 1013904223u;
+          return seed;
+        };
+        auto shuffleVec = [&](std::vector<int>& v) {
+          for (size_t i = v.size(); i > 1; --i) {
+            const size_t j = nextRand() % i;
+            std::swap(v[i - 1], v[j]);
+          }
+        };
 
-      for (int i = 0; i < 2; ++i) {
-        if (pIdx[i] < 0) continue;
-        pickedBooks[i] = cands[static_cast<size_t>(pIdx[i])];
-        pickedOk[i] = true;
-        {
-          auto git = genreMap.find(pickedBooks[i].path);
-          if (git != genreMap.end() && !git->second.empty()) {
-            std::string raw = git->second;
-            size_t cut = raw.find_first_of("|,;");
-            if (cut != std::string::npos) raw = raw.substr(0, cut);
-            while (!raw.empty() && (raw.front() == ' ' || raw.front() == '\t')) raw.erase(raw.begin());
-            while (!raw.empty() && (raw.back() == ' ' || raw.back() == '\t')) raw.pop_back();
-            pickedBooks[i].genre = raw;
+        const auto genreMap = loadGenreTagsMap();
+        auto curGenreIt = genreMap.find(recentBooks[0].path);
+        const std::vector<std::string> curTags =
+            (curGenreIt != genreMap.end()) ? splitTags(curGenreIt->second) : std::vector<std::string>{};
+        const std::string& curAuthor = recentBooks[0].author;
+        const std::string curFolder = genreFolder(recentBooks[0].path);
+
+        std::vector<int> aPool, gPool, anyPool;
+        for (size_t i = 0; i < cands.size(); ++i) {
+          const int idx = static_cast<int>(i);
+          anyPool.push_back(idx);
+          if (!curAuthor.empty() && cands[i].author == curAuthor) {
+            aPool.push_back(idx);
+          }
+          auto it = genreMap.find(cands[i].path);
+          if (!curTags.empty() && it != genreMap.end() && sharesAnyTag(curTags, it->second)) {
+            gPool.push_back(idx);
+          } else if (curTags.empty() && !curFolder.empty() && genreFolder(cands[i].path) == curFolder) {
+            gPool.push_back(idx);
           }
         }
-        // Resolve cover BMP path only for the 2 chosen cards (fast, low RAM)
-        if (pickedBooks[i].coverBmpPath.empty()) {
-          for (const auto& rb : recentBooks) {
-            if (rb.path == pickedBooks[i].path && !rb.coverBmpPath.empty()) {
-              pickedBooks[i].coverBmpPath = rb.coverBmpPath;
-              break;
+        shuffleVec(aPool);
+        shuffleVec(gPool);
+        shuffleVec(anyPool);
+
+        auto pickFirst = [&](const std::vector<int>& pool, int avoidIdx) -> int {
+          for (int idx : pool) {
+            if (idx != avoidIdx) return idx;
+          }
+          return -1;
+        };
+
+        // User rule: Slot 1 = same genre (fallback same author -> random);
+        //            Slot 2 = same author (fallback same genre -> random), never duplicating Slot 1.
+        int pIdx[2] = {-1, -1};
+        if (!gPool.empty()) {
+          pIdx[0] = gPool[0];
+        } else if (!aPool.empty()) {
+          pIdx[0] = aPool[0];
+        } else if (!anyPool.empty()) {
+          pIdx[0] = anyPool[0];
+        }
+
+        if (pIdx[0] >= 0) {
+          const int cA = pickFirst(aPool, pIdx[0]);
+          if (cA >= 0) {
+            pIdx[1] = cA;
+          } else {
+            const int cG = pickFirst(gPool, pIdx[0]);
+            if (cG >= 0) {
+              pIdx[1] = cG;
+            } else {
+              const int cAny = pickFirst(anyPool, pIdx[0]);
+              if (cAny >= 0) {
+                pIdx[1] = cAny;
+              }
             }
           }
         }
-        if (pickedBooks[i].coverBmpPath.empty()) {
-          if (FsHelpers::hasReflowableBookExtension(pickedBooks[i].path)) {
-            auto epub = makeUniqueNoThrow<Epub>(pickedBooks[i].path, "/.crosspoint");
-            if (epub) pickedBooks[i].coverBmpPath = epub->getThumbBmpPath();
-          } else if (FsHelpers::hasXtcExtension(pickedBooks[i].path)) {
-            auto xtc = makeUniqueNoThrow<Xtc>(pickedBooks[i].path, "/.crosspoint");
-            if (xtc) pickedBooks[i].coverBmpPath = xtc->getThumbBmpPath();
+
+        for (int i = 0; i < 2; ++i) {
+          if (pIdx[i] < 0) continue;
+          pickedBooks[i] = cands[static_cast<size_t>(pIdx[i])];
+          pickedOk[i] = true;
+          {
+            auto git = genreMap.find(pickedBooks[i].path);
+            if (git != genreMap.end() && !git->second.empty()) {
+              std::string raw = git->second;
+              size_t cut = raw.find_first_of("|,;");
+              if (cut != std::string::npos) raw.resize(cut);
+              while (!raw.empty() && (raw.front() == ' ' || raw.front() == '\t')) raw.erase(raw.begin());
+              while (!raw.empty() && (raw.back() == ' ' || raw.back() == '\t')) raw.pop_back();
+              pickedBooks[i].genre = raw;
+            }
+          }
+          // Resolve cover BMP path only for the 2 chosen cards (fast, low RAM)
+          if (pickedBooks[i].coverBmpPath.empty()) {
+            for (const auto& rb : recentBooks) {
+              if (rb.path == pickedBooks[i].path && !rb.coverBmpPath.empty()) {
+                pickedBooks[i].coverBmpPath = rb.coverBmpPath;
+                break;
+              }
+            }
+          }
+          if (pickedBooks[i].coverBmpPath.empty()) {
+            if (FsHelpers::hasReflowableBookExtension(pickedBooks[i].path)) {
+              auto epub = makeUniqueNoThrow<Epub>(pickedBooks[i].path, "/.crosspoint");
+              if (epub) pickedBooks[i].coverBmpPath = epub->getThumbBmpPath();
+            } else if (FsHelpers::hasXtcExtension(pickedBooks[i].path)) {
+              auto xtc = makeUniqueNoThrow<Xtc>(pickedBooks[i].path, "/.crosspoint");
+              if (xtc) pickedBooks[i].coverBmpPath = xtc->getThumbBmpPath();
+            }
           }
         }
       }
-    }
       for (int i = 0; i < 2; ++i) {
         gZenixPickCache[i].ok = pickedOk[i];
         if (pickedOk[i]) {
@@ -2455,11 +2458,11 @@ static bool fetchOpenMeteoWeatherOnline(std::string& statusOut) {
   // the reader at the network provider, not where they are.
   X4ProRuntime::loadWeatherLocationCfg(loc);
 
-  const std::string url =
-      std::string("https://api.open-meteo.com/v1/forecast?latitude=") + loc.lat + "&longitude=" + loc.lon +
-      "&current=temperature_2m,relative_humidity_2m,weather_code"
-      "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
-      "&timezone=auto&forecast_days=3";
+  const std::string url = std::string("https://api.open-meteo.com/v1/forecast?latitude=") + loc.lat +
+                          "&longitude=" + loc.lon +
+                          "&current=temperature_2m,relative_humidity_2m,weather_code"
+                          "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
+                          "&timezone=auto&forecast_days=3";
 
   std::string body;
   body.reserve(2048);
@@ -2513,7 +2516,7 @@ static bool fetchOpenMeteoWeatherOnline(std::string& statusOut) {
   const time_t nowSec = X4ProRuntime::wallClockNow();
   if (X4ProRuntime::isRtcValid(nowSec)) {
     w.fetchedAt = static_cast<uint32_t>(nowSec);
-    struct tm localTm {};
+    struct tm localTm{};
     localtime_r(&nowSec, &localTm);
     snprintf(w.updated, sizeof(w.updated), "%02d:%02d", localTm.tm_hour, localTm.tm_min);
     static const char* kShortDay[7] = {"CN", "T2", "T3", "T4", "T5", "T6", "T7"};
@@ -2527,7 +2530,8 @@ static bool fetchOpenMeteoWeatherOnline(std::string& statusOut) {
 }
 
 static void drawZenixWrappedLines(const GfxRenderer& renderer, const int fontId, const int x, int& y, const int maxW,
-                           const std::string& text, const int maxLines, const EpdFontFamily::Style style, const bool black) {
+                                  const std::string& text, const int maxLines, const EpdFontFamily::Style style,
+                                  const bool black) {
   if (text.empty() || maxLines <= 0) return;
   const int lh = renderer.getLineHeight(fontId) > 0 ? renderer.getLineHeight(fontId) : 20;
   std::string line;
@@ -2598,7 +2602,8 @@ void HomeActivity::renderZenixStats() {
   renderer.drawLine(0, 52, w, 52, true);
 
   const int cx = 86, cy = 128, rad = 48;
-  const uint32_t pct = st.dailyGoalMinutes > 0 ? std::min<uint32_t>(100, st.todayMinutes * 100 / st.dailyGoalMinutes) : 0;
+  const uint32_t pct =
+      st.dailyGoalMinutes > 0 ? std::min<uint32_t>(100, st.todayMinutes * 100 / st.dailyGoalMinutes) : 0;
   drawZenixRing(renderer, cx, cy, rad, 6, pct);
   char pctBuf[16];
   snprintf(pctBuf, sizeof(pctBuf), "%lu%%", static_cast<unsigned long>(pct));
@@ -2621,10 +2626,8 @@ void HomeActivity::renderZenixStats() {
   char pgBuf[64];
   if (st.todayMinutes > 0 && st.todayPages > 0) {
     const uint32_t ppm10 = (st.todayPages * 10UL) / st.todayMinutes;
-    snprintf(pgBuf, sizeof(pgBuf), "%lu trang · %lu.%lu tr/phút",
-             static_cast<unsigned long>(st.todayPages),
-             static_cast<unsigned long>(ppm10 / 10UL),
-             static_cast<unsigned long>(ppm10 % 10UL));
+    snprintf(pgBuf, sizeof(pgBuf), "%lu trang · %lu.%lu tr/phút", static_cast<unsigned long>(st.todayPages),
+             static_cast<unsigned long>(ppm10 / 10UL), static_cast<unsigned long>(ppm10 % 10UL));
   } else {
     snprintf(pgBuf, sizeof(pgBuf), "%lu trang", static_cast<unsigned long>(st.todayPages));
   }
@@ -2647,7 +2650,8 @@ void HomeActivity::renderZenixStats() {
   const char* titles[6] = {"Chuỗi hiện tại", "Kỷ lục", "Tổng 7 ngày", "TB mỗi ngày", "Tháng này", "Năm nay"};
   char vals[6][32];
   snprintf(vals[0], sizeof(vals[0]), "%lu", static_cast<unsigned long>(X4ProRuntime::currentStreak()));
-  snprintf(vals[1], sizeof(vals[1]), "%lu", static_cast<unsigned long>(std::max<uint32_t>(st.bestStreak, X4ProRuntime::currentStreak())));
+  snprintf(vals[1], sizeof(vals[1]), "%lu",
+           static_cast<unsigned long>(std::max<uint32_t>(st.bestStreak, X4ProRuntime::currentStreak())));
   formatZenixHours(vals[2], sizeof(vals[2]), total7);
   snprintf(vals[3], sizeof(vals[3]), "%lu phút", static_cast<unsigned long>(avg7));
   formatZenixHours(vals[4], sizeof(vals[4]), monthMins);
@@ -2699,7 +2703,7 @@ void HomeActivity::renderZenixStats() {
   const bool rtcOk = X4ProRuntime::isRtcValid(nowSec);
   int todayWday = 0;
   if (rtcOk) {
-    struct tm localTm {};
+    struct tm localTm{};
     localtime_r(&nowSec, &localTm);
     todayWday = localTm.tm_wday % 7;
   }
@@ -2741,20 +2745,18 @@ void HomeActivity::renderZenixVocab() {
   const int dyBar = dy;
   const int topBoxH = (dyBar + 10 + 14) - topBoxY;
   renderer.drawRoundedRect(16, topBoxY, w - 32, topBoxH, 2, 14, true);
-  const std::string cleanDeck = zenixDecks.empty() ? std::string("Chưa có bộ từ") : cleanZenixDeckName(zenixDecks[zenixDeckIdx]);
+  const std::string cleanDeck =
+      zenixDecks.empty() ? std::string("Chưa có bộ từ") : cleanZenixDeckName(zenixDecks[zenixDeckIdx]);
   const std::string deckTitle = renderer.truncatedText(UI_12_FONT_ID, cleanDeck.c_str(), w - 68, EpdFontFamily::BOLD);
   renderer.drawText(UI_12_FONT_ID, 34, dyTitle, deckTitle.c_str(), true, EpdFontFamily::BOLD);
   const uint32_t totalW = gZenixDeckTotalWords > 0 ? gZenixDeckTotalWords : static_cast<uint32_t>(zenixCards.size());
   char c1[80], c2[128];
-  snprintf(c1, sizeof(c1), "Cần ôn: %lu  ·  Đã học: %lu / %lu",
-           static_cast<unsigned long>(gZenixDeckDueWords),
-           static_cast<unsigned long>(gZenixDeckLearnedWords),
-           static_cast<unsigned long>(totalW));
+  snprintf(c1, sizeof(c1), "Cần ôn: %lu  ·  Đã học: %lu / %lu", static_cast<unsigned long>(gZenixDeckDueWords),
+           static_cast<unsigned long>(gZenixDeckLearnedWords), static_cast<unsigned long>(totalW));
   snprintf(c2, sizeof(c2), "Mới hôm nay: %u / %u  ·  Bộ từ %u / %u (%u thẻ)",
            static_cast<unsigned>(X4ProRuntime::vocabNewTodayCount()),
            static_cast<unsigned>(X4ProRuntime::vocabDailyNewLimit()),
-           zenixDecks.empty() ? 0u : static_cast<unsigned>(zenixDeckIdx + 1),
-           static_cast<unsigned>(zenixDecks.size()),
+           zenixDecks.empty() ? 0u : static_cast<unsigned>(zenixDeckIdx + 1), static_cast<unsigned>(zenixDecks.size()),
            static_cast<unsigned>(zenixCards.size()));
   renderer.drawText(UI_12_FONT_ID, 34, dyStat, c1, true);
   const std::string c2s = renderer.truncatedText(UI_10_FONT_ID, c2, w - 68);
@@ -2804,7 +2806,8 @@ void HomeActivity::renderZenixVocab() {
   drawZenixPillText(renderer, UI_12_FONT_ID, 32, gZenixVocabBtnY[1], w - 64, vbH, b2, true, EpdFontFamily::REGULAR);
 
   renderer.drawRoundedRect(32, gZenixVocabBtnY[2], w - 64, vbH, 2, 12, true);
-  drawZenixPillText(renderer, UI_12_FONT_ID, 32, gZenixVocabBtnY[2], w - 64, vbH, "Đổi bộ từ", true, EpdFontFamily::REGULAR);
+  drawZenixPillText(renderer, UI_12_FONT_ID, 32, gZenixVocabBtnY[2], w - 64, vbH, "Đổi bộ từ", true,
+                    EpdFontFamily::REGULAR);
 
   // Row 3: 3-pill daily new-word limit selector (20 / 30 / 50 từ/ngày)
   const auto& kNewLimits = X4ProRuntime::VOCAB_DAILY_NEW_LIMITS;
@@ -2815,8 +2818,10 @@ void HomeActivity::renderZenixVocab() {
   for (int pi = 0; pi < 3; ++pi) {
     const int px = 32 + pi * (pW + pGap);
     const bool sel = (activeLim == kNewLimits[pi]);
-    if (sel) renderer.fillRoundedRect(px, gZenixVocabBtnY[3], pW, vbH, 12, Color::Black);
-    else renderer.drawRoundedRect(px, gZenixVocabBtnY[3], pW, vbH, 2, 12, true);
+    if (sel)
+      renderer.fillRoundedRect(px, gZenixVocabBtnY[3], pW, vbH, 12, Color::Black);
+    else
+      renderer.drawRoundedRect(px, gZenixVocabBtnY[3], pW, vbH, 2, 12, true);
     char lb[24];
     snprintf(lb, sizeof(lb), "%u từ/ngày", static_cast<unsigned>(kNewLimits[pi]));
     drawZenixPillText(renderer, UI_10_FONT_ID, px, gZenixVocabBtnY[3], pW, vbH, lb, !sel,
@@ -2830,23 +2835,26 @@ void HomeActivity::renderZenixVocab() {
     const uint8_t qDir = X4ProRuntime::vocabQuizDir();
     const char* dirShort = (qDir == 1) ? "Việt-Anh" : (qDir == 2 ? "2 chiều" : "Anh-Việt");
     renderer.drawRoundedRect(32, gZenixVocabBtnY[4], pW4, vbH, 2, 12, true);
-    drawZenixPillText(renderer, UI_10_FONT_ID, 32, gZenixVocabBtnY[4], pW4, vbH, dirShort, true, EpdFontFamily::REGULAR);
+    drawZenixPillText(renderer, UI_10_FONT_ID, 32, gZenixVocabBtnY[4], pW4, vbH, dirShort, true,
+                      EpdFontFamily::REGULAR);
 
     const bool shufOn = X4ProRuntime::vocabShuffle();
     const int sx = 32 + pW4 + pGap4;
-    if (shufOn) renderer.fillRoundedRect(sx, gZenixVocabBtnY[4], pW4, vbH, 12, Color::Black);
-    else renderer.drawRoundedRect(sx, gZenixVocabBtnY[4], pW4, vbH, 2, 12, true);
-    drawZenixPillText(renderer, UI_10_FONT_ID, sx, gZenixVocabBtnY[4], pW4, vbH,
-                      shufOn ? "Trộn: Bật" : "Trộn: Tắt", !shufOn,
-                      shufOn ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+    if (shufOn)
+      renderer.fillRoundedRect(sx, gZenixVocabBtnY[4], pW4, vbH, 12, Color::Black);
+    else
+      renderer.drawRoundedRect(sx, gZenixVocabBtnY[4], pW4, vbH, 2, 12, true);
+    drawZenixPillText(renderer, UI_10_FONT_ID, sx, gZenixVocabBtnY[4], pW4, vbH, shufOn ? "Trộn: Bật" : "Trộn: Tắt",
+                      !shufOn, shufOn ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
 
     const bool hideIpa = X4ProRuntime::vocabHideIpa();
     const int ix = 32 + (pW4 + pGap4) * 2;
-    if (hideIpa) renderer.fillRoundedRect(ix, gZenixVocabBtnY[4], pW4, vbH, 12, Color::Black);
-    else renderer.drawRoundedRect(ix, gZenixVocabBtnY[4], pW4, vbH, 2, 12, true);
-    drawZenixPillText(renderer, UI_10_FONT_ID, ix, gZenixVocabBtnY[4], pW4, vbH,
-                      hideIpa ? "IPA: Ẩn" : "IPA: Hiện", !hideIpa,
-                      hideIpa ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+    if (hideIpa)
+      renderer.fillRoundedRect(ix, gZenixVocabBtnY[4], pW4, vbH, 12, Color::Black);
+    else
+      renderer.drawRoundedRect(ix, gZenixVocabBtnY[4], pW4, vbH, 2, 12, true);
+    drawZenixPillText(renderer, UI_10_FONT_ID, ix, gZenixVocabBtnY[4], pW4, vbH, hideIpa ? "IPA: Ẩn" : "IPA: Hiện",
+                      !hideIpa, hideIpa ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
   }
 
   renderZenixBottomBar();
@@ -2877,8 +2885,7 @@ void HomeActivity::renderZenixFlashcard() {
   const size_t cur = zenixCardIdx % zenixCards.size();
   renderer.drawText(UI_10_FONT_ID, 24, 66, "Ôn tập", true);
   char idxBuf[32];
-  snprintf(idxBuf, sizeof(idxBuf), "%u / %u", static_cast<unsigned>(cur + 1),
-           static_cast<unsigned>(zenixCards.size()));
+  snprintf(idxBuf, sizeof(idxBuf), "%u / %u", static_cast<unsigned>(cur + 1), static_cast<unsigned>(zenixCards.size()));
   const int iw = renderer.getTextWidth(UI_10_FONT_ID, idxBuf);
   renderer.drawText(UI_10_FONT_ID, w - 24 - iw, 66, idxBuf, true);
 
@@ -2896,7 +2903,8 @@ void HomeActivity::renderZenixFlashcard() {
     const std::string frontIpa = X4ProRuntime::vocabHideIpa() ? std::string() : ipaDisp;
     const int totalH = frontIpa.empty() ? lh18 : (lh18 + 8 + lh12);
     const int wy = 98 + (cardH - totalH) / 2;
-    const std::string wShort = renderer.truncatedText(NOTOSANS_18_FONT_ID, card.word.c_str(), w - 80, EpdFontFamily::BOLD);
+    const std::string wShort =
+        renderer.truncatedText(NOTOSANS_18_FONT_ID, card.word.c_str(), w - 80, EpdFontFamily::BOLD);
     renderer.drawCenteredText(NOTOSANS_18_FONT_ID, wy, wShort.c_str(), true, EpdFontFamily::BOLD);
     if (!frontIpa.empty()) {
       const std::string iShort = renderer.truncatedText(UI_12_FONT_ID, frontIpa.c_str(), w - 80);
@@ -2946,8 +2954,10 @@ void HomeActivity::renderZenixFlashcard() {
   const int bTopPad = std::max(4, (btnH - pairH) / 2);
   for (int i = 0; i < 4; ++i) {
     const int bx = 24 + i * (bw + 8);
-    if (i == 2) renderer.fillRoundedRect(bx, btnY, bw, btnH, 12, Color::Black);
-    else renderer.drawRoundedRect(bx, btnY, bw, btnH, 2, 12, true);
+    if (i == 2)
+      renderer.fillRoundedRect(bx, btnY, bw, btnH, 12, Color::Black);
+    else
+      renderer.drawRoundedRect(bx, btnY, bw, btnH, 2, 12, true);
     const bool ink = (i != 2);
     const int lw = renderer.getTextWidth(UI_12_FONT_ID, rLbl[i], EpdFontFamily::BOLD);
     const int sw = renderer.getTextWidth(UI_10_FONT_ID, rSub[i]);
@@ -3025,7 +3035,8 @@ void HomeActivity::renderZenixQuiz() {
     }
   } else {
     const bool validIpa = !card.ipa.empty() && (card.ipa.front() == '/' || card.ipa.front() == '[');
-    const std::string ipaDisp = (validIpa && !X4ProRuntime::vocabHideIpa()) ? sanitizeZenixIpa(card.ipa) : std::string();
+    const std::string ipaDisp =
+        (validIpa && !X4ProRuntime::vocabHideIpa()) ? sanitizeZenixIpa(card.ipa) : std::string();
     const int topH = ipaDisp.empty() ? lh18 : (lh18 + 8 + lh12);
     const int wy = 102 + (178 - topH) / 2;
     const std::string quizWord =
@@ -3048,15 +3059,18 @@ void HomeActivity::renderZenixQuiz() {
     const bool isPicked = (i == zenixQuizPicked);
     bool filledBlack = false;
     if (zenixQuizPicked >= 0 && isCorrect) filledBlack = true;
-    if (filledBlack) renderer.fillRoundedRect(24, oy, w - 48, oh, 12, Color::Black);
-    else renderer.drawRoundedRect(24, oy, w - 48, oh, isPicked ? 4 : 2, 12, true);
+    if (filledBlack)
+      renderer.fillRoundedRect(24, oy, w - 48, oh, 12, Color::Black);
+    else
+      renderer.drawRoundedRect(24, oy, w - 48, oh, isPicked ? 4 : 2, 12, true);
 
     const char* prefix[4] = {"A. ", "B. ", "C. ", "D. "};
     const size_t opt = static_cast<size_t>(zenixQuizOptions[i]);
-    const std::string optBody = gZenixQuizIsViToEn
-                                    ? (opt < zenixCards.size() ? zenixCards[opt].word : gZenixWordPool[opt - zenixCards.size()])
-                                    : X4ProRuntime::compactVocabQuizMeaning(
-                                          opt < zenixCards.size() ? zenixCards[opt].meaning : gZenixMeaningPool[opt - zenixCards.size()]);
+    const std::string optBody =
+        gZenixQuizIsViToEn
+            ? (opt < zenixCards.size() ? zenixCards[opt].word : gZenixWordPool[opt - zenixCards.size()])
+            : X4ProRuntime::compactVocabQuizMeaning(
+                  opt < zenixCards.size() ? zenixCards[opt].meaning : gZenixMeaningPool[opt - zenixCards.size()]);
     std::string optText = std::string(prefix[i]) + optBody;
     const int optMaxW = w - 84;
     const int optW1 = renderer.getTextWidth(UI_12_FONT_ID, optText.c_str(),
@@ -3087,17 +3101,16 @@ void HomeActivity::renderZenixQuiz() {
       const int qW1 = (w - 48 - qGap) * 60 / 100;
       const int qW2 = (w - 48 - qGap) - qW1;
       renderer.fillRoundedRect(24, 706, qW1, 56, 12, Color::Black);
-      drawZenixPillText(renderer, UI_10_FONT_ID, 24, 706, qW1, 56,
-                        right ? "Đúng! Câu tiếp >" : "Sai · Câu tiếp >", false, EpdFontFamily::BOLD);
+      drawZenixPillText(renderer, UI_10_FONT_ID, 24, 706, qW1, 56, right ? "Đúng! Câu tiếp >" : "Sai · Câu tiếp >",
+                        false, EpdFontFamily::BOLD);
       char wb[32];
       snprintf(wb, sizeof(wb), "Ôn %u từ sai", static_cast<unsigned>(gZenixQuizWrongIdx.size()));
       renderer.drawRoundedRect(24 + qW1 + qGap, 706, qW2, 56, 2, 12, true);
       drawZenixPillText(renderer, UI_10_FONT_ID, 24 + qW1 + qGap, 706, qW2, 56, wb, true, EpdFontFamily::BOLD);
     } else {
       renderer.fillRoundedRect(24, 706, w - 48, 56, 12, Color::Black);
-      const char* nextLbl = gZenixQuizWrongMode
-                                ? (right ? "Đúng! Từ sai tiếp >" : "Sai · Từ sai tiếp >")
-                                : (right ? "Chính xác! Câu tiếp >" : "Chưa đúng · Câu tiếp >");
+      const char* nextLbl = gZenixQuizWrongMode ? (right ? "Đúng! Từ sai tiếp >" : "Sai · Từ sai tiếp >")
+                                                : (right ? "Chính xác! Câu tiếp >" : "Chưa đúng · Câu tiếp >");
       drawZenixPillText(renderer, UI_12_FONT_ID, 24, 706, w - 48, 56, nextLbl, false, EpdFontFamily::BOLD);
     }
   }
@@ -3117,8 +3130,8 @@ void HomeActivity::renderZenixBackup() {
   renderer.drawText(UI_12_FONT_ID, textX, y, "Sao lưu 1 file gọn trên thẻ nhớ", true, EpdFontFamily::BOLD);
   y += lh12 + 8;
   drawZenixWrappedLines(renderer, UI_10_FONT_ID, textX, y, textW,
-                        "Gồm: thống kê đọc, yêu thích, sách xong, tiến độ ôn từ, vạch dẫn dòng, đèn vàng.",
-                        3, EpdFontFamily::REGULAR);
+                        "Gồm: thống kê đọc, yêu thích, sách xong, tiến độ ôn từ, vạch dẫn dòng, đèn vàng.", 3,
+                        EpdFontFamily::REGULAR);
   y += 8;
   renderer.drawText(SMALL_FONT_ID, textX, y, "Không lưu mật khẩu Wi-Fi.", true);
 
@@ -3126,7 +3139,8 @@ void HomeActivity::renderZenixBackup() {
   drawZenixPillText(renderer, UI_12_FONT_ID, 32, 300, w - 64, 60, "Sao lưu ngay", false, EpdFontFamily::BOLD);
 
   renderer.drawRoundedRect(32, 382, w - 64, 60, 2, 12, true);
-  drawZenixPillText(renderer, UI_12_FONT_ID, 32, 382, w - 64, 60, gZenixRestoreArmed ? "Chạm lần nữa để khôi phục" : "Khôi phục từ file sao lưu", true,
+  drawZenixPillText(renderer, UI_12_FONT_ID, 32, 382, w - 64, 60,
+                    gZenixRestoreArmed ? "Chạm lần nữa để khôi phục" : "Khôi phục từ file sao lưu", true,
                     EpdFontFamily::REGULAR);
 
   if (!zenixBackupStatus.empty()) {
@@ -3194,9 +3208,11 @@ void HomeActivity::renderZenixRecentFav() {
   snprintf(t2, sizeof(t2), "Yêu thích (%u)", static_cast<unsigned>(favCount));
   const int t1w = renderer.getTextWidth(UI_12_FONT_ID, t1, EpdFontFamily::BOLD);
   const int t2w = renderer.getTextWidth(UI_12_FONT_ID, t2, EpdFontFamily::BOLD);
-  renderer.drawText(UI_12_FONT_ID, 20, tabY, t1, true, !zenixRecentFavOnly ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+  renderer.drawText(UI_12_FONT_ID, 20, tabY, t1, true,
+                    !zenixRecentFavOnly ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
   if (!zenixRecentFavOnly) renderer.fillRect(20, tabY + lh12 + 2, t1w, 2, true);
-  renderer.drawText(UI_12_FONT_ID, w / 2, tabY, t2, true, zenixRecentFavOnly ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+  renderer.drawText(UI_12_FONT_ID, w / 2, tabY, t2, true,
+                    zenixRecentFavOnly ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
   if (zenixRecentFavOnly) renderer.fillRect(w / 2, tabY + lh12 + 2, t2w, 2, true);
   renderer.drawLine(0, tabY + lh12 + 10, w, tabY + lh12 + 10, true);
 
@@ -3248,10 +3264,16 @@ void HomeActivity::renderZenixMorePopup() {
   renderer.drawRoundedRect(px, py, pw, ph, 2, 14, true);
 
   const std::string pomoItem = std::string("Pomodoro: ") + X4ProRuntime::pomodoroValueLabel();
-  const std::string quoteItem = std::string("Trích dẫn: ") + X4ProRuntime::quoteSourceModeLabel(X4ProRuntime::loadQuoteSourceMode());
-  const char* items[8] = {"Truyền tệp", "Lịch sử tra từ", pomoItem.c_str(), quoteItem.c_str(),
-                          "Cập nhật thời tiết", "Sao lưu / Khôi phục",
-                          gZenixLyraArmed ? "Chạm lần nữa - Lyra" : "Về giao diện Lyra", "Cài đặt"};
+  const std::string quoteItem =
+      std::string("Trích dẫn: ") + X4ProRuntime::quoteSourceModeLabel(X4ProRuntime::loadQuoteSourceMode());
+  const char* items[8] = {"Truyền tệp",
+                          "Lịch sử tra từ",
+                          pomoItem.c_str(),
+                          quoteItem.c_str(),
+                          "Cập nhật thời tiết",
+                          "Sao lưu / Khôi phục",
+                          gZenixLyraArmed ? "Chạm lần nữa - Lyra" : "Về giao diện Lyra",
+                          "Cài đặt"};
   const int rowH = 52;
   const int lh12 = zenixLineH(renderer, UI_12_FONT_ID);
   const int textOffY = (rowH - lh12) / 2;
@@ -3400,8 +3422,14 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
       haptic_feedback::touchAction();
       if (row != 6) gZenixLyraArmed = false;
       switch (row) {
-        case 0: onFileTransferOpen(); return true;
-        case 1: gZenixClearArmed = false; gZenixDictHistOpen = true; requestUpdate(); return true;
+        case 0:
+          onFileTransferOpen();
+          return true;
+        case 1:
+          gZenixClearArmed = false;
+          gZenixDictHistOpen = true;
+          requestUpdate();
+          return true;
         case 2: {
           X4ProRuntime::cyclePomodoro(millis());
           gZenixToast = std::string("Pomodoro: ") + X4ProRuntime::pomodoroValueLabel();
@@ -3420,7 +3448,12 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
           startZenixWeather();
           return true;
         }
-        case 5: gZenixRestoreArmed = false; zenixBackupStatus.clear(); zenixView = ZenixView::Backup; requestUpdate(); return true;
+        case 5:
+          gZenixRestoreArmed = false;
+          zenixBackupStatus.clear();
+          zenixView = ZenixView::Backup;
+          requestUpdate();
+          return true;
         case 6:
           if (!gZenixLyraArmed) {
             gZenixLyraArmed = true;
@@ -3428,9 +3461,16 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
             requestUpdate();
             return true;
           }
-          SETTINGS.uiTheme = CrossPointSettings::UI_THEME::LYRA; SETTINGS.saveToFile(); UITheme::getInstance().reload(); onGoHome(); return true;
-        case 7: onSettingsOpen(); return true;
-        default: break;
+          SETTINGS.uiTheme = CrossPointSettings::UI_THEME::LYRA;
+          SETTINGS.saveToFile();
+          UITheme::getInstance().reload();
+          onGoHome();
+          return true;
+        case 7:
+          onSettingsOpen();
+          return true;
+        default:
+          break;
       }
     }
     zenixMoreOpen = false;
@@ -3467,7 +3507,7 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
   if (zenixView != ZenixView::Dashboard && ty < 56 && tx < 260) {
     haptic_feedback::touchAction();
     if (zenixView == ZenixView::Flashcard || zenixView == ZenixView::Quiz) {
-      RenderLock lock;  // the render task reads zenixCards
+      RenderLock lock;   // the render task reads zenixCards
       loadZenixVocab();  // refresh due / learned counts after studying
       zenixView = ZenixView::Vocab;
     } else {
@@ -3873,7 +3913,8 @@ bool HomeActivity::handleZenixButtons() {
           X4ProRuntime::cycleVocabDailyNewLimit();
           loadZenixVocab();
           char tb[48];
-          snprintf(tb, sizeof(tb), "Giới hạn từ mới: %u từ/ngày", static_cast<unsigned>(X4ProRuntime::vocabDailyNewLimit()));
+          snprintf(tb, sizeof(tb), "Giới hạn từ mới: %u từ/ngày",
+                   static_cast<unsigned>(X4ProRuntime::vocabDailyNewLimit()));
           gZenixToast = tb;
           gZenixToastUntilMs = millis() + 2500;
           requestUpdate();
@@ -3890,7 +3931,9 @@ bool HomeActivity::handleZenixButtons() {
       }
     }
   }
-  const int mode = gZenixBookMenuOpen ? 2 : (zenixMoreOpen ? 1 : (zenixView == ZenixView::Dashboard && !gZenixDictHistOpen ? 0 : -1));
+  const int mode = gZenixBookMenuOpen
+                       ? 2
+                       : (zenixMoreOpen ? 1 : (zenixView == ZenixView::Dashboard && !gZenixDictHistOpen ? 0 : -1));
   static int sFocusMode = -1;
   if (mode >= 0 && mode != sFocusMode) {
     sFocusMode = mode;
@@ -3904,8 +3947,8 @@ bool HomeActivity::handleZenixButtons() {
       requestUpdate();
     });
     buttonNavigator.onPrevious([this] {
-      gZenixFocus = gZenixFocus < 0 ? gZenixTargetCount - 1
-                                    : ButtonNavigator::previousIndex(gZenixFocus, gZenixTargetCount);
+      gZenixFocus =
+          gZenixFocus < 0 ? gZenixTargetCount - 1 : ButtonNavigator::previousIndex(gZenixFocus, gZenixTargetCount);
       requestUpdate();
     });
     if (gZenixFocus >= 0 && gZenixFocus < gZenixTargetCount) {
@@ -3944,7 +3987,7 @@ bool HomeActivity::handleZenixButtons() {
     }
     if (zenixView != ZenixView::Dashboard) {
       if (zenixView == ZenixView::Flashcard || zenixView == ZenixView::Quiz) {
-        RenderLock lock;  // the render task reads zenixCards
+        RenderLock lock;   // the render task reads zenixCards
         loadZenixVocab();  // refresh due / learned counts after studying
         zenixView = ZenixView::Vocab;
       } else {

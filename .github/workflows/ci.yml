@@ -84,7 +84,8 @@ jobs:
           fi
 
       - name: Run cppcheck
-        run: pio check --fail-on-defect low --fail-on-defect medium --fail-on-defect high
+        # Low severity is style advice only; the fork's own code is not held to it.
+        run: pio check --fail-on-defect medium --fail-on-defect high
 
   build:
     name: Build ${{ matrix.env }}

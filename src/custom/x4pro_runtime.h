@@ -24,12 +24,21 @@ namespace X4ProRuntime {
 // ---------------------------------------------------------------------------
 // Line Guide v3 (CrossInk / CrossPink style + Vertical Guide + Presets)
 // ---------------------------------------------------------------------------
-enum class LineGuideMode : uint8_t { Off = 0, FineDots = 1, SparseDots = 2, Dashed = 3, Solid = 4, Thick = 5, Double = 6 };
+enum class LineGuideMode : uint8_t {
+  Off = 0,
+  FineDots = 1,
+  SparseDots = 2,
+  Dashed = 3,
+  Solid = 4,
+  Thick = 5,
+  Double = 6
+};
 enum class ReadingPreset : uint8_t { Normal = 0, Focus = 1, Night = 2 };
 enum class WarmScheduleMode : uint8_t { Off = 0, Evening19 = 1, Evening20 = 2, Evening21 = 3 };
 
 inline constexpr uint8_t LINE_GUIDE_MODE_COUNT = 7;
-inline constexpr int8_t LINE_GUIDE_OFFSETS_PX[] = {-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6};  // index 9 (+3 px) protects Vietnamese low diacritics
+inline constexpr int8_t LINE_GUIDE_OFFSETS_PX[] = {
+    -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6};  // index 9 (+3 px) protects Vietnamese low diacritics
 inline constexpr uint8_t LINE_GUIDE_DEFAULT_OFFSET_IDX = 9;
 inline constexpr uint8_t LINE_GUIDE_OFFSET_COUNT = 13;
 inline constexpr char LINE_GUIDE_CFG_PATH[] = "/.crosspoint/line_guide.cfg";
@@ -98,7 +107,7 @@ inline RuntimeState& state() {
 
 inline bool isRtcValid(time_t nowSec) {
   if (nowSec < 1767225600) return false;  // 2026-01-01 00:00:00 UTC
-  struct tm localTm {};
+  struct tm localTm{};
   localtime_r(&nowSec, &localTm);
   return localTm.tm_year >= 126;
 }
@@ -123,7 +132,7 @@ inline uint32_t currentEpochDay() {
   if (!isRtcValid(nowSec)) return 0;
   // Day number of the LOCAL calendar date, so the day rolls at local midnight
   // (nowSec / 86400 rolled at 00:00 UTC = 07:00 in Vietnam).
-  struct tm t {};
+  struct tm t{};
   localtime_r(&nowSec, &t);
   const int y = t.tm_year + 1900 - (t.tm_mon < 2 ? 1 : 0);
   const int m = t.tm_mon + 1;
@@ -228,10 +237,9 @@ inline const char* guideLabel(LineGuideMode m) {
 }
 
 inline const char* offsetLabel(uint8_t idx) {
-  static const char* const kLabels[LINE_GUIDE_OFFSET_COUNT] = {
-      "-6 px", "-5 px", "-4 px", "-3 px", "-2 px", "-1 px",
-      "0 px",
-      "+1 px", "+2 px", "+3 px", "+4 px", "+5 px", "+6 px"};
+  static const char* const kLabels[LINE_GUIDE_OFFSET_COUNT] = {"-6 px", "-5 px", "-4 px", "-3 px", "-2 px",
+                                                               "-1 px", "0 px",  "+1 px", "+2 px", "+3 px",
+                                                               "+4 px", "+5 px", "+6 px"};
   return kLabels[idx < LINE_GUIDE_OFFSET_COUNT ? idx : LINE_GUIDE_DEFAULT_OFFSET_IDX];
 }
 
@@ -267,7 +275,7 @@ inline bool isWarmScheduleActiveNow() {
   if (w == WarmScheduleMode::Off) return false;
   const time_t nowSec = wallClockNow();
   if (!isRtcValid(nowSec)) return false;
-  struct tm localTm {};
+  struct tm localTm{};
   localtime_r(&nowSec, &localTm);
   const int startHour = (w == WarmScheduleMode::Evening19) ? 19 : (w == WarmScheduleMode::Evening20 ? 20 : 21);
   return (localTm.tm_hour >= startHour || localTm.tm_hour < 6);
@@ -281,7 +289,7 @@ inline void currentYearMonth(uint32_t& ymOut, uint16_t& yOut) {
   yOut = 0;
   const time_t nowSec = wallClockNow();
   if (!isRtcValid(nowSec)) return;
-  struct tm localTm {};
+  struct tm localTm{};
   localtime_r(&nowSec, &localTm);
   const uint32_t y = static_cast<uint32_t>(localTm.tm_year + 1900);
   const uint32_t m = static_cast<uint32_t>(localTm.tm_mon + 1);
@@ -379,23 +387,24 @@ inline bool writeFileAtomic(const char* path, const uint8_t* data, size_t size) 
 inline void saveStatsAtomic() {
   auto& s = state();
   char buf[448];
-  const int n = snprintf(buf, sizeof(buf),
-                         "{\"d\":%lu,\"m\":%lu,\"p\":%lu,\"g\":%lu,\"st\":%lu,\"bs\":%lu,"
-                         "\"w\":[%lu,%lu,%lu,%lu,%lu,%lu,%lu],"
-                         "\"mm\":%lu,\"ym\":%lu,\"ymk\":%lu,\"yk\":%u,\"mb\":%u,\"yb\":%u,\"vw\":[%lu,%lu,%lu,%lu,%lu,%lu,%lu]}\n",
-                         static_cast<unsigned long>(s.lastEpochDay), static_cast<unsigned long>(s.todayMinutes),
-                         static_cast<unsigned long>(s.todayPages), static_cast<unsigned long>(s.dailyGoalMinutes),
-                         static_cast<unsigned long>(s.streakDays), static_cast<unsigned long>(s.bestStreak),
-                         static_cast<unsigned long>(s.weekMinutes[0]), static_cast<unsigned long>(s.weekMinutes[1]),
-                         static_cast<unsigned long>(s.weekMinutes[2]), static_cast<unsigned long>(s.weekMinutes[3]),
-                         static_cast<unsigned long>(s.weekMinutes[4]), static_cast<unsigned long>(s.weekMinutes[5]),
-                         static_cast<unsigned long>(s.weekMinutes[6]),
-                         static_cast<unsigned long>(s.monthMinutes), static_cast<unsigned long>(s.yearMinutes),
-                         static_cast<unsigned long>(s.lastYearMonth), static_cast<unsigned>(s.lastYear), static_cast<unsigned>(s.monthBooks), static_cast<unsigned>(s.yearBooks),
-                         static_cast<unsigned long>(s.weekVocabReviews[0]), static_cast<unsigned long>(s.weekVocabReviews[1]),
-                         static_cast<unsigned long>(s.weekVocabReviews[2]), static_cast<unsigned long>(s.weekVocabReviews[3]),
-                         static_cast<unsigned long>(s.weekVocabReviews[4]), static_cast<unsigned long>(s.weekVocabReviews[5]),
-                         static_cast<unsigned long>(s.weekVocabReviews[6]));
+  const int n = snprintf(
+      buf, sizeof(buf),
+      "{\"d\":%lu,\"m\":%lu,\"p\":%lu,\"g\":%lu,\"st\":%lu,\"bs\":%lu,"
+      "\"w\":[%lu,%lu,%lu,%lu,%lu,%lu,%lu],"
+      "\"mm\":%lu,\"ym\":%lu,\"ymk\":%lu,\"yk\":%u,\"mb\":%u,\"yb\":%u,\"vw\":[%lu,%lu,%lu,%lu,%lu,%lu,%lu]}\n",
+      static_cast<unsigned long>(s.lastEpochDay), static_cast<unsigned long>(s.todayMinutes),
+      static_cast<unsigned long>(s.todayPages), static_cast<unsigned long>(s.dailyGoalMinutes),
+      static_cast<unsigned long>(s.streakDays), static_cast<unsigned long>(s.bestStreak),
+      static_cast<unsigned long>(s.weekMinutes[0]), static_cast<unsigned long>(s.weekMinutes[1]),
+      static_cast<unsigned long>(s.weekMinutes[2]), static_cast<unsigned long>(s.weekMinutes[3]),
+      static_cast<unsigned long>(s.weekMinutes[4]), static_cast<unsigned long>(s.weekMinutes[5]),
+      static_cast<unsigned long>(s.weekMinutes[6]), static_cast<unsigned long>(s.monthMinutes),
+      static_cast<unsigned long>(s.yearMinutes), static_cast<unsigned long>(s.lastYearMonth),
+      static_cast<unsigned>(s.lastYear), static_cast<unsigned>(s.monthBooks), static_cast<unsigned>(s.yearBooks),
+      static_cast<unsigned long>(s.weekVocabReviews[0]), static_cast<unsigned long>(s.weekVocabReviews[1]),
+      static_cast<unsigned long>(s.weekVocabReviews[2]), static_cast<unsigned long>(s.weekVocabReviews[3]),
+      static_cast<unsigned long>(s.weekVocabReviews[4]), static_cast<unsigned long>(s.weekVocabReviews[5]),
+      static_cast<unsigned long>(s.weekVocabReviews[6]));
   if (n <= 0 || n >= static_cast<int>(sizeof(buf))) return;
   writeFileAtomic(STATS_PATH, reinterpret_cast<const uint8_t*>(buf), static_cast<size_t>(n));
 }
@@ -455,8 +464,8 @@ inline void loadStats() {
   }
   if (const char* pvw = strstr(buf, "\"vw\":[")) {
     unsigned long vw[7] = {0};
-    if (sscanf(pvw, "\"vw\":[%lu,%lu,%lu,%lu,%lu,%lu,%lu]",
-               &vw[0], &vw[1], &vw[2], &vw[3], &vw[4], &vw[5], &vw[6]) == 7) {
+    if (sscanf(pvw, "\"vw\":[%lu,%lu,%lu,%lu,%lu,%lu,%lu]", &vw[0], &vw[1], &vw[2], &vw[3], &vw[4], &vw[5], &vw[6]) ==
+        7) {
       for (int i = 0; i < 7; ++i) s.weekVocabReviews[i] = vw[i];
     }
   }
@@ -722,8 +731,8 @@ inline bool vocabIsHtmlTag(const std::string& s, size_t i) {
   while (i < s.size() && name.size() < 8 && std::isalpha(static_cast<unsigned char>(s[i])))
     name.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(s[i++]))));
   if (i >= s.size() || (s[i] != '>' && s[i] != ' ' && s[i] != '/')) return false;
-  for (const char* t : {"a", "b", "i", "u", "p", "br", "hr", "ul", "ol", "li", "em", "tr", "td", "div", "sup", "sub",
-                        "span", "font", "small", "table", "strong"}) {
+  for (const char* t : {"a",  "b",  "i",   "u",   "p",   "br",   "hr",   "ul",    "ol",    "li",    "em",
+                        "tr", "td", "div", "sup", "sub", "span", "font", "small", "table", "strong"}) {
     if (name == t) return true;
   }
   return false;
@@ -844,8 +853,8 @@ inline bool parseVocabRow(const std::string& line, VocabRow& row) {
   if (n < 2 || f[0].empty() || header) return false;
   row.word = f[0];
   const bool stamp = f[4].find_first_not_of("0123456789") == std::string::npos;
-  const bool lookupRow = n == 5 && stamp &&
-                         (!f[4].empty() || vocabSameAscii(f[0], f[1]) || f[2].find("* ") != std::string::npos);
+  const bool lookupRow =
+      n == 5 && stamp && (!f[4].empty() || vocabSameAscii(f[0], f[1]) || f[2].find("* ") != std::string::npos);
   std::string meaning = f[1];
   if (lookupRow) {  // word, headword, definition, book, timestamp
     meaning = f[2];
@@ -860,8 +869,10 @@ inline bool parseVocabRow(const std::string& line, VocabRow& row) {
       row.example = f[3];
       row.hanviet = f[4];
     } else if (n == 3) {
-      if (!f[2].empty() && f[2][0] == '/') row.ipa = f[2];
-      else row.example = f[2];
+      if (!f[2].empty() && f[2][0] == '/')
+        row.ipa = f[2];
+      else
+        row.example = f[2];
     } else {
       row.ipa = f[2];
       row.example = f[3];
@@ -943,7 +954,6 @@ inline SrsState sm2Update(SrsState st, int quality) {
   return st;
 }
 
-
 // ---------------------------------------------------------------------------
 // Optional Sleep Screen Data Helpers (real SD data only — never fake data)
 // ---------------------------------------------------------------------------
@@ -1000,8 +1010,11 @@ inline bool loadWeatherLocationCfg(WeatherLocationCfg& out) {
   std::string cur;
   for (char c : data) {
     if (c == '\r') continue;
-    if (c == '\n') { lines.push_back(cur); cur.clear(); }
-    else cur.push_back(c);
+    if (c == '\n') {
+      lines.push_back(cur);
+      cur.clear();
+    } else
+      cur.push_back(c);
   }
   if (!cur.empty()) lines.push_back(cur);
   if (lines.size() < 3 || lines[1].empty() || lines[2].empty()) return false;
@@ -1143,8 +1156,10 @@ inline bool loadRandomHighlightQuote(std::string& quoteOut, std::string& bookOut
     while (pos < data.size()) {
       size_t sep = data.find("==========", pos);
       std::string block = (sep == std::string::npos) ? data.substr(pos) : data.substr(pos, sep - pos);
-      if (sep == std::string::npos) pos = data.size();
-      else pos = sep + 10;
+      if (sep == std::string::npos)
+        pos = data.size();
+      else
+        pos = sep + 10;
 
       std::vector<std::string> bl;
       size_t bp = 0;
@@ -1181,7 +1196,6 @@ inline bool loadRandomHighlightQuote(std::string& quoteOut, std::string& bookOut
   bookOut = quotes[idx].second;
   return true;
 }
-
 
 // ---------------------------------------------------------------------------
 // Persistent Book Favorites (/.crosspoint/favorites.txt)
@@ -1269,13 +1283,13 @@ inline bool toggleFavoriteBook(const std::string& path) {
 // and today's newly learned word counter.
 // ---------------------------------------------------------------------------
 struct VocabPrefs {
-  uint8_t dailyNewLimit = 20;   // 20, 30, or 50
+  uint8_t dailyNewLimit = 20;  // 20, 30, or 50
   uint8_t deckIdx = 0;
-  uint8_t quizDir = 0;          // 0=Anh - Viet, 1=Viet - Anh, 2=2 chieu
+  uint8_t quizDir = 0;  // 0=Anh - Viet, 1=Viet - Anh, 2=2 chieu
   uint32_t newTodayDay = 0;
   uint16_t newTodayCount = 0;
-  uint8_t shuffle = 0;          // 0=in order, 1=shuffle deck
-  uint8_t hideIpa = 0;          // 0=show IPA, 1=hide IPA on front & quiz
+  uint8_t shuffle = 0;  // 0=in order, 1=shuffle deck
+  uint8_t hideIpa = 0;  // 0=show IPA, 1=hide IPA on front & quiz
 };
 
 inline VocabPrefs& vocabPrefsState() {
@@ -1335,14 +1349,10 @@ inline void loadVocabPrefs() {
 inline void saveVocabPrefs() {
   auto& p = vocabPrefsState();
   char buf[64];
-  const int n = snprintf(buf, sizeof(buf), "%u %u %u %lu %u %u %u\n",
-                         static_cast<unsigned>(p.dailyNewLimit),
-                         static_cast<unsigned>(p.deckIdx),
-                         static_cast<unsigned>(p.quizDir),
-                         static_cast<unsigned long>(p.newTodayDay),
-                         static_cast<unsigned>(p.newTodayCount),
-                         static_cast<unsigned>(p.shuffle ? 1 : 0),
-                         static_cast<unsigned>(p.hideIpa ? 1 : 0));
+  const int n = snprintf(buf, sizeof(buf), "%u %u %u %lu %u %u %u\n", static_cast<unsigned>(p.dailyNewLimit),
+                         static_cast<unsigned>(p.deckIdx), static_cast<unsigned>(p.quizDir),
+                         static_cast<unsigned long>(p.newTodayDay), static_cast<unsigned>(p.newTodayCount),
+                         static_cast<unsigned>(p.shuffle ? 1 : 0), static_cast<unsigned>(p.hideIpa ? 1 : 0));
   if (n <= 0) return;
   HalFile f;
   if (Storage.openFileForWrite("X4P", VOCAB_PREFS_PATH, f)) {
@@ -1447,8 +1457,10 @@ inline std::string vocabSanitizeTsvField(const std::string& raw) {
   std::string out;
   out.reserve(raw.size());
   for (char c : raw) {
-    if (c == '\t' || c == '\r' || c == '\n') out.push_back(' ');
-    else out.push_back(c);
+    if (c == '\t' || c == '\r' || c == '\n')
+      out.push_back(' ');
+    else
+      out.push_back(c);
   }
   return vocabTrim(out);
 }
@@ -1503,8 +1515,8 @@ inline void saveVocabLapses() {
   }
 }
 
-inline bool appendHardWordTsv(const std::string& word, const std::string& ipa,
-                              const std::string& meaning, const std::string& example) {
+inline bool appendHardWordTsv(const std::string& word, const std::string& ipa, const std::string& meaning,
+                              const std::string& example) {
   const std::string w = vocabSanitizeTsvField(word);
   if (w.empty()) return false;
   std::string existing;
@@ -1619,8 +1631,8 @@ inline void resetVocabLapse(const std::string& word) {
   }
 }
 
-inline bool recordVocabForget(const std::string& word, const std::string& ipa,
-                              const std::string& meaning, const std::string& example) {
+inline bool recordVocabForget(const std::string& word, const std::string& ipa, const std::string& meaning,
+                              const std::string& example) {
   if (word.empty()) return false;
   loadVocabLapses();
   auto& m = vocabLapseMap();
@@ -1799,7 +1811,6 @@ inline int previewVocabIntervalDays(const std::string& word, int quality) {
   }
   return std::max(1, sm2Update(st, quality).intervalDays);
 }
-
 
 // ---------------------------------------------------------------------------
 // Deduplicated Finished-Book Tracker (/.crosspoint/finished_books.txt)
@@ -2026,13 +2037,11 @@ inline const char* wmoWeatherDescVi(int code) {
   return "Có mây";
 }
 
-
 // ---------------------------------------------------------------------------
 // Single-File Personal Backup & Restore (/.crosspoint/x4pro_backup.txt)
 // Never includes Wi-Fi passwords or credentials.
 // ---------------------------------------------------------------------------
 inline constexpr char BACKUP_PATH[] = "/.crosspoint/x4pro_backup.txt";
-
 
 inline bool exportPersonalBackup(std::string& statusOut) {
   // Load first: saving an unloaded (empty) list would wipe the file on the card.
@@ -2046,9 +2055,7 @@ inline bool exportPersonalBackup(std::string& statusOut) {
   const auto& s = state();
 
   std::string backup;
-  auto wr = [&](const std::string& str) {
-    backup += str;
-  };
+  auto wr = [&](const std::string& str) { backup += str; };
   auto wrSection = [&](const char* tag, const std::string& body) {
     wr(std::string("[") + tag + "]\n");
     wr(body);
@@ -2146,7 +2153,6 @@ inline bool importPersonalBackup(std::string& statusOut) {
   return true;
 }
 
-
 // ============================================================
 // Dictionary lookup history (/.crosspoint/dict_history.tsv)
 // Atomic write (.tmp -> rename + .bak), deduplicated, newest first
@@ -2225,14 +2231,19 @@ inline void recordDictHistory(const std::string& rawWord) {
   }
   Storage.rename(DICT_HISTORY_TMP_PATH, DICT_HISTORY_PATH);
 
-  // Mirror newly looked-up word into dedicated /.crosspoint/dict_history.jsonl (never truncates upstream /vocabulary.jsonl)
+  // Mirror newly looked-up word into dedicated /.crosspoint/dict_history.jsonl (never truncates upstream
+  // /vocabulary.jsonl)
   auto jsonEscape = [](const std::string& in) -> std::string {
     std::string e;
     e.reserve(in.size() + 4);
     for (unsigned char c : in) {
-      if (c == '"' || c == '\\') { e.push_back('\\'); e.push_back(static_cast<char>(c)); }
-      else if (c < 0x20) e.push_back(' ');
-      else e.push_back(static_cast<char>(c));
+      if (c == '"' || c == '\\') {
+        e.push_back('\\');
+        e.push_back(static_cast<char>(c));
+      } else if (c < 0x20)
+        e.push_back(' ');
+      else
+        e.push_back(static_cast<char>(c));
     }
     return e;
   };
@@ -2274,7 +2285,6 @@ inline void clearDictHistory() {
   if (Storage.exists(DICT_HISTORY_BAK_PATH)) Storage.remove(DICT_HISTORY_BAK_PATH);
 }
 
-
 // ============================================================
 // CrossInk ports: Dark Mode Schedule (persisted), Battery Log
 // (Auto Page Turn uses native CrossPoint autoTurnOption)
@@ -2315,7 +2325,6 @@ inline void logBatteryEvent(int percent, const char* tag) {
   existing += line;
   writeSmallFileText(BATTERY_LOG_PATH, existing);
 }
-
 
 // Lightweight cached reading progress for Zenix Sleep screen bar (0..100)
 inline int& cachedLastBookPct() {
@@ -2414,7 +2423,6 @@ inline int estimateMinutesLeft(const std::string& path, int pct) {
   return left;
 }
 
-
 // ---------------------------------------------------------------------------
 // Classic Quote Library (100 curated quotes) & Sleep Quote Source Mode
 // ---------------------------------------------------------------------------
@@ -2453,9 +2461,12 @@ inline uint8_t cycleQuoteSourceMode() {
 
 inline const char* quoteSourceModeLabel(uint8_t mode) {
   switch (mode) {
-    case 0: return "Danh ngôn";
-    case 1: return "Ghi chú sách";
-    default: return "Cả hai";
+    case 0:
+      return "Danh ngôn";
+    case 1:
+      return "Ghi chú sách";
+    default:
+      return "Cả hai";
   }
 }
 
@@ -2477,7 +2488,8 @@ inline constexpr ClassicQuoteEntry kClassicQuotes[100] = {
     {"Chúng ta là những gì chúng ta lặp đi lặp lại. Sự xuất sắc không phải hành động mà là thói quen.", "Aristotle"},
     {"Tâm trí bạn trở thành điều bạn thường xuyên nghĩ đến.", "Suy Tưởng — Marcus Aurelius"},
     {"Hạnh phúc của đời người phụ thuộc vào chất lượng những suy nghĩ của bạn.", "Suy Tưởng — Marcus Aurelius"},
-    {"Đừng mất thời gian tranh cãi xem người tốt phải như thế nào. Hãy trở thành người tốt.", "Suy Tưởng — Marcus Aurelius"},
+    {"Đừng mất thời gian tranh cãi xem người tốt phải như thế nào. Hãy trở thành người tốt.",
+     "Suy Tưởng — Marcus Aurelius"},
     {"Chướng ngại trên đường chính là con đường.", "Suy Tưởng — Marcus Aurelius"},
     {"Chúng ta thường đau khổ trong tưởng tượng nhiều hơn trong thực tế.", "Seneca"},
     {"Không phải chúng ta có ít thời gian, mà là chúng ta lãng phí quá nhiều.", "Seneca"},
@@ -2496,9 +2508,11 @@ inline constexpr ClassicQuoteEntry kClassicQuotes[100] = {
     {"Một căn phòng không có sách như một cơ thể không có linh hồn.", "Cicero"},
     {"Đọc sách hay là trò chuyện với những bộ óc vĩ đại nhất của các thế kỷ trước.", "René Descartes"},
     {"Tôi đọc sách để biết mình không hề đơn độc.", "C.S. Lewis"},
-    {"Mọi thứ đều có thể bị tước đoạt khỏi con người, trừ tự do cuối cùng: lựa chọn thái độ của mình.", "Đi Tìm Lẽ Sống — Viktor Frankl"},
+    {"Mọi thứ đều có thể bị tước đoạt khỏi con người, trừ tự do cuối cùng: lựa chọn thái độ của mình.",
+     "Đi Tìm Lẽ Sống — Viktor Frankl"},
     {"Bạn không thể vượt qua đại dương nếu không dám rời mắt khỏi bờ biển.", "André Gide"},
-    {"Mỗi khi bạn làm một việc, hãy tự hỏi: mình có muốn làm việc này suốt phần đời còn lại không.", "Tự Sự — Leo Tolstoy"},
+    {"Mỗi khi bạn làm một việc, hãy tự hỏi: mình có muốn làm việc này suốt phần đời còn lại không.",
+     "Tự Sự — Leo Tolstoy"},
     {"Ai cũng muốn thay đổi thế giới, nhưng không ai nghĩ đến việc thay đổi chính mình.", "Leo Tolstoy"},
     {"Sống một đời tử tế là bài học lớn nhất của con người.", "Leo Tolstoy"},
     {"Cái đẹp sẽ cứu rỗi thế giới.", "Chàng Ngốc — Fyodor Dostoevsky"},
@@ -2506,7 +2520,8 @@ inline constexpr ClassicQuoteEntry kClassicQuotes[100] = {
     {"Hãy yêu sự sống hơn ý nghĩa của sự sống.", "Anh Em Nhà Karamazov — Dostoevsky"},
     {"Con người có thể bị hủy diệt nhưng không thể bị đánh bại.", "Ông Già Và Biển Cả — Ernest Hemingway"},
     {"Mọi cuốn sách hay đều giống nhau ở điểm nó chân thật hơn cả chuyện có thật.", "Ernest Hemingway"},
-    {"Thế giới làm gãy vụn mọi người, và sau đó nhiều người trở nên mạnh mẽ hơn ở chính chỗ bị gãy.", "Giã Từ Vũ Khí — Hemingway"},
+    {"Thế giới làm gãy vụn mọi người, và sau đó nhiều người trở nên mạnh mẽ hơn ở chính chỗ bị gãy.",
+     "Giã Từ Vũ Khí — Hemingway"},
     {"Cách tốt nhất để đoán trước tương lai là tự tạo ra nó.", "Peter Drucker"},
     {"Nếu bạn không thiết kế kế hoạch cuộc đời mình, rất có thể bạn sẽ rơi vào kế hoạch của người khác.", "Jim Rohn"},
     {"Hãy là sự thay đổi mà bạn muốn thấy trên thế giới.", "Mahatma Gandhi"},
@@ -2514,14 +2529,18 @@ inline constexpr ClassicQuoteEntry kClassicQuotes[100] = {
     {"Thời gian của bạn có hạn, đừng lãng phí nó để sống cuộc đời của người khác.", "Steve Jobs"},
     {"Hãy cứ khát khao, hãy cứ dại khờ.", "Steve Jobs"},
     {"Sự giản dị là đỉnh cao của sự tinh tế.", "Leonardo da Vinci"},
-    {"Khi bạn thực sự khao khát điều gì, cả vũ trụ sẽ hợp lực giúp bạn đạt được điều đó.", "Nhà Giả Kim — Paulo Coelho"},
+    {"Khi bạn thực sự khao khát điều gì, cả vũ trụ sẽ hợp lực giúp bạn đạt được điều đó.",
+     "Nhà Giả Kim — Paulo Coelho"},
     {"Chỉ có một điều khiến giấc mơ trở nên bất khả thi: nỗi sợ thất bại.", "Nhà Giả Kim — Paulo Coelho"},
     {"Cuộc đời có thể là một cuộc phiêu lưu táo bạo, hoặc chẳng là gì cả.", "Helen Keller"},
     {"Điều tốt đẹp nhất trên đời không thể nhìn thấy hay chạm vào, chỉ có thể cảm nhận bằng trái tim.", "Helen Keller"},
-    {"Mọi người sẽ quên bạn nói gì và làm gì, nhưng sẽ không bao giờ quên cảm giác bạn mang lại cho họ.", "Maya Angelou"},
+    {"Mọi người sẽ quên bạn nói gì và làm gì, nhưng sẽ không bao giờ quên cảm giác bạn mang lại cho họ.",
+     "Maya Angelou"},
     {"Không có nỗi đau nào lớn hơn việc mang theo một câu chuyện chưa được kể trong lòng.", "Maya Angelou"},
     {"Hãy hướng mặt về phía ánh nắng, bạn sẽ không thấy bóng tối.", "Walt Whitman"},
-    {"Thành công không phải đích đến cuối cùng, thất bại cũng chẳng chết người; lòng can đảm bước tiếp mới là điều đáng kể.", "Winston Churchill"},
+    {"Thành công không phải đích đến cuối cùng, thất bại cũng chẳng chết người; lòng can đảm bước tiếp mới là điều "
+     "đáng kể.",
+     "Winston Churchill"},
     {"Nếu bạn đang đi qua địa ngục, hãy cứ đi tiếp.", "Winston Churchill"},
     {"Biết mình không biết gì là khởi đầu của trí tuệ.", "Socrates"},
     {"Kiên nhẫn là đắng cay, nhưng trái ngọt của nó rất dịu.", "Aristotle"},
@@ -2531,18 +2550,25 @@ inline constexpr ClassicQuoteEntry kClassicQuotes[100] = {
     {"Điều tồi tệ nhất mà tôi có thể nói về cuộc sống là nó vẫn tiếp diễn.", "Robert Frost"},
     {"Một ngày nào đó bạn sẽ đủ lớn để bắt đầu đọc lại truyện cổ tích.", "C.S. Lewis"},
     {"Không bao giờ là quá muộn để trở thành người mà bạn đáng lẽ có thể trở thành.", "George Eliot"},
-    {"Hy vọng là điều có cánh đậu trong tâm hồn, hát giai điệu không lời và chẳng bao giờ ngừng nghỉ.", "Emily Dickinson"},
-    {"Cho đến khi bạn biến vô thức thành ý thức, nó sẽ điều khiển cuộc đời bạn và bạn gọi đó là định mệnh.", "Carl Jung"},
+    {"Hy vọng là điều có cánh đậu trong tâm hồn, hát giai điệu không lời và chẳng bao giờ ngừng nghỉ.",
+     "Emily Dickinson"},
+    {"Cho đến khi bạn biến vô thức thành ý thức, nó sẽ điều khiển cuộc đời bạn và bạn gọi đó là định mệnh.",
+     "Carl Jung"},
     {"Nhìn ra ngoài là mơ ngủ, nhìn vào trong là tỉnh thức.", "Carl Jung"},
-    {"Không phải kẻ mạnh nhất hay thông minh nhất sẽ tồn tại, mà là kẻ thích nghi tốt nhất với thay đổi.", "Charles Darwin"},
+    {"Không phải kẻ mạnh nhất hay thông minh nhất sẽ tồn tại, mà là kẻ thích nghi tốt nhất với thay đổi.",
+     "Charles Darwin"},
     {"Tự do không đáng có nếu nó không bao gồm tự do được mắc sai lầm.", "Mahatma Gandhi"},
     {"Đôi khi câu trả lời hay nhất là im lặng và mỉm cười.", "Khuyết danh"},
     {"Hãy chậm lại. Không chỉ cảnh sắc vụt qua, mà cả ý nghĩa chuyến đi cũng bị bỏ lỡ.", "Eddie Cantor"},
     {"Hạnh phúc là khi điều bạn nghĩ, điều bạn nói và điều bạn làm hòa làm một.", "Mahatma Gandhi"},
-    {"Bạn không vươn tới tầm cao của mục tiêu, bạn rơi xuống tầm thấp của hệ thống thói quen.", "Thói Quen Nguyên Tử — James Clear"},
+    {"Bạn không vươn tới tầm cao của mục tiêu, bạn rơi xuống tầm thấp của hệ thống thói quen.",
+     "Thói Quen Nguyên Tử — James Clear"},
     {"Mỗi hành động bạn làm là một lá phiếu cho con người mà bạn muốn trở thành.", "Thói Quen Nguyên Tử — James Clear"},
-    {"Những thay đổi nhỏ 1% mỗi ngày sẽ tạo nên khác biệt phi thường theo thời gian.", "Thói Quen Nguyên Tử — James Clear"},
-    {"Những khoảnh khắc đẹp nhất đời người thường đến khi cơ thể hay tâm trí được đẩy đến giới hạn tự nguyện để làm điều khó khăn và đáng giá.", "Flow — Mihaly Csikszentmihalyi"},
+    {"Những thay đổi nhỏ 1% mỗi ngày sẽ tạo nên khác biệt phi thường theo thời gian.",
+     "Thói Quen Nguyên Tử — James Clear"},
+    {"Những khoảnh khắc đẹp nhất đời người thường đến khi cơ thể hay tâm trí được đẩy đến giới hạn tự nguyện để làm "
+     "điều khó khăn và đáng giá.",
+     "Flow — Mihaly Csikszentmihalyi"},
     {"Chất lượng trải nghiệm cuộc sống phụ thuộc vào nơi bạn đặt sự chú ý của mình.", "Flow — Mihaly Csikszentmihalyi"},
     {"Cái cách bạn sống từng ngày chính là cách bạn sống cả cuộc đời.", "Annie Dillard"},
     {"Mỗi buổi sáng chúng ta được sinh ra thêm một lần nữa. Điều ta làm hôm nay mới quan trọng nhất.", "Đức Phật"},
@@ -2550,12 +2576,16 @@ inline constexpr ClassicQuoteEntry kClassicQuotes[100] = {
     {"Người biết đủ là người giàu có nhất.", "Đạo Đức Kinh — Lão Tử"},
     {"Sự tĩnh lặng mang lại sức mạnh cho những người biết lắng nghe.", "Khuyết danh"},
     {"Và khi mặt trời lặn, tôi hiểu rằng mỗi ngày đều đáng để sống trọn vẹn.", "Haruki Murakami"},
-    {"Nếu bạn chỉ đọc những cuốn sách ai cũng đọc, bạn chỉ có thể nghĩ những điều ai cũng nghĩ.", "Rừng Na Uy — Haruki Murakami"},
-    {"Nỗi đau là điều không thể tránh khỏi, nhưng đau khổ là một lựa chọn.", "Tôi Nói Gì Khi Nói Về Chạy Bộ — Murakami"},
+    {"Nếu bạn chỉ đọc những cuốn sách ai cũng đọc, bạn chỉ có thể nghĩ những điều ai cũng nghĩ.",
+     "Rừng Na Uy — Haruki Murakami"},
+    {"Nỗi đau là điều không thể tránh khỏi, nhưng đau khổ là một lựa chọn.",
+     "Tôi Nói Gì Khi Nói Về Chạy Bộ — Murakami"},
     {"Kẻ lữ hành thông thái biết mang hành lý thật nhẹ.", "Câu Chuyện Dòng Sông — Hermann Hesse"},
-    {"Một người biết chờ đợi, biết suy tư và biết nhịn đói sẽ tìm thấy bình yên.", "Câu Chuyện Dòng Sông — Hermann Hesse"},
+    {"Một người biết chờ đợi, biết suy tư và biết nhịn đói sẽ tìm thấy bình yên.",
+     "Câu Chuyện Dòng Sông — Hermann Hesse"},
     {"Sự giàu có thực sự là không bị lệ thuộc vào vật chất.", "Henry David Thoreau"},
-    {"Tôi vào rừng vì muốn sống có chủ đích, chỉ đối diện với những điều cốt lõi của cuộc sống.", "Walden — Henry David Thoreau"},
+    {"Tôi vào rừng vì muốn sống có chủ đích, chỉ đối diện với những điều cốt lõi của cuộc sống.",
+     "Walden — Henry David Thoreau"},
     {"Bạn không thể tắm hai lần trên cùng một dòng sông.", "Heraclitus"},
     {"Sự thật sẽ giải phóng bạn, nhưng trước hết nó sẽ khiến bạn khó chịu.", "Gloria Steinem"},
     {"Đời người ngắn ngủi, hãy trân trọng những người khiến bạn mỉm cười chân thành.", "Khuyết danh"},
@@ -2564,8 +2594,7 @@ inline constexpr ClassicQuoteEntry kClassicQuotes[100] = {
     {"Yêu thương không phải nhìn nhau, mà là cùng nhau nhìn về một hướng.", "Cõi Người Ta — Saint-Exupéry"},
     {"Mọi thứ bạn từng mơ ước đều nằm ở phía bên kia của nỗi sợ.", "George Addair"},
     {"Lòng biết ơn biến những gì ta đang có thành đủ đầy.", "Melody Beattie"},
-    {"Sống chậm lại, nghĩ sâu hơn, yêu thương nhiều hơn.", "Khuyết danh"}
-};
+    {"Sống chậm lại, nghĩ sâu hơn, yêu thương nhiều hơn.", "Khuyết danh"}};
 
 inline bool loadRandomClassicQuote(std::string& quoteOut, std::string& bookOut) {
   constexpr uint32_t kCount = 100;

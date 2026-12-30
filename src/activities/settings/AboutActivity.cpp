@@ -48,23 +48,12 @@ static_assert(ITEM_ENUM_COUNT == AboutActivity::ITEM_COUNT, "About rows and ITEM
 // these screenshots across every device language, so the labels must be
 // identical on every unit.
 const char* const menuNames[AboutActivity::ITEM_COUNT] = {
-    "Thiết bị",
-    "Phần mềm",
-    "Vi xử lý",
-    "Bộ nhớ flash",
-    "Dung lượng thẻ",
-    "Thẻ đã dùng",
-    "Thẻ còn trống",
-    "Chip màn hình",
+    "Thiết bị",      "Phần mềm",      "Vi xử lý", "Bộ nhớ flash", "Dung lượng thẻ",   "Thẻ đã dùng",
+    "Thẻ còn trống", "Chip màn hình",
 #if FREEINK_DEVICE_PICCO
     "Tấm nền",
 #endif
-    "Độ phân giải",
-    "Cảm ứng",
-    "Đèn nền",
-    "Đồng hồ thực",
-    "Cảm biến nghiêng",
-    "Địa chỉ MAC",
+    "Độ phân giải",  "Cảm ứng",       "Đèn nền",  "Đồng hồ thực", "Cảm biến nghiêng", "Địa chỉ MAC",
 #if FREEINK_DEVICE_EEGO_A4
     "UID",
 #endif

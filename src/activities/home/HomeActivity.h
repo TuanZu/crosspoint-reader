@@ -105,7 +105,15 @@ class HomeActivity final : public Activity {
 
  private:
   // Zenix-style Dashboard state (4-tab bottom bar + Stats + Vocab + More popup)
-  enum class ZenixView : uint8_t { Dashboard = 0, Stats = 1, Vocab = 2, Flashcard = 3, RecentFav = 4, Quiz = 5, Backup = 6 };
+  enum class ZenixView : uint8_t {
+    Dashboard = 0,
+    Stats = 1,
+    Vocab = 2,
+    Flashcard = 3,
+    RecentFav = 4,
+    Quiz = 5,
+    Backup = 6
+  };
   struct VocabCard {
     std::string word;
     std::string meaning;

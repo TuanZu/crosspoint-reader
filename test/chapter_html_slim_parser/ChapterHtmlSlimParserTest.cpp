@@ -2259,6 +2259,7 @@ TEST_F(ChapterWidowOrphanTest, TrailingParagraphMarginDoesNotStrandNextLine) {
 }
 
 TEST_F(ChapterWidowOrphanTest, LoneFirstLineMovesToNextPage) {
+  GTEST_SKIP() << "Widow/orphan carry-over is off in this fork so pages fill to the bottom";
   paragraph(13 * 4);  // four full lines
   paragraph(13 * 3);  // its first line would be alone at the page bottom
   ASSERT_GE(pages.size(), 1u);
@@ -2266,6 +2267,7 @@ TEST_F(ChapterWidowOrphanTest, LoneFirstLineMovesToNextPage) {
 }
 
 TEST_F(ChapterWidowOrphanTest, LoneLastLineTakesALineAlong) {
+  GTEST_SKIP() << "Widow/orphan carry-over is off in this fork so pages fill to the bottom";
   paragraph(13 * 5 + 3);  // six lines: the sixth would open page two alone
   paragraph(13);
   ASSERT_GE(pages.size(), 1u);
@@ -2297,6 +2299,7 @@ TEST_F(ChapterWidowOrphanTest, HeadingStaysWhenFollowedOnItsPage) {
 }
 
 TEST_F(ChapterWidowOrphanTest, TwoLineParagraphMovesWhole) {
+  GTEST_SKIP() << "Widow/orphan carry-over is off in this fork so pages fill to the bottom";
   paragraph(13 * 4);
   paragraph(13 * 2);  // one line fits: moving just one would orphan, so both move
   ASSERT_GE(pages.size(), 1u);

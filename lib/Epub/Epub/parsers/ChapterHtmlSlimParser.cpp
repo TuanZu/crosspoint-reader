@@ -3576,7 +3576,7 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
       currentPageNextY += extraSpacing;
       trailingPageSpacing += extraSpacing;
     }
-    pendingTrailingPageSpacing = static_cast<int16_t>(std::min<int>(
-        trailingPageSpacing, std::numeric_limits<int16_t>::max()));
+    pendingTrailingPageSpacing =
+        static_cast<int16_t>(std::min<int>(trailingPageSpacing, std::numeric_limits<int16_t>::max()));
   }
 }
