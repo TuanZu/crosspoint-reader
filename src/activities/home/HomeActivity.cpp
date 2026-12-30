@@ -53,6 +53,19 @@ static bool isSystemHiddenTxtHome(const std::string& path) {
          name == "readme.txt";
 }
 
+namespace {
+// Dashboard positions shared by drawing, touch, button focus and cover loading. Hiding the
+// suggestions gives their room to the "now reading" card and moves the shelf down.
+struct ZenixHomeLayout {
+  int heroH, covW, covH, recY;
+};
+ZenixHomeLayout zenixHomeLayout() {
+  X4ProRuntime::loadConfigs();
+  if (X4ProRuntime::state().homeSuggest) return {236, 144, 216, 340};
+  return {320, 200, 300, 460};
+}
+}  // namespace
+
 int HomeActivity::getMenuItemCount() const {
   int count = 4;  // File Browser, Library, File transfer, Settings
   if (!recentBooks.empty()) {
@@ -1833,19 +1846,6 @@ static void drawZenixHugeClock(const GfxRenderer& renderer, const int x, const i
     penX += g->adv;
   }
 }
-
-namespace {
-// Dashboard positions shared by drawing, touch, button focus and cover loading. Hiding the
-// suggestions gives their room to the "now reading" card and moves the shelf down.
-struct ZenixHomeLayout {
-  int heroH, covW, covH, recY;
-};
-ZenixHomeLayout zenixHomeLayout() {
-  X4ProRuntime::loadConfigs();
-  if (X4ProRuntime::state().homeSuggest) return {236, 144, 216, 340};
-  return {320, 200, 300, 460};
-}
-}  // namespace
 
 void HomeActivity::renderZenixDashboard() {
   X4ProRuntime::loadConfigs();
