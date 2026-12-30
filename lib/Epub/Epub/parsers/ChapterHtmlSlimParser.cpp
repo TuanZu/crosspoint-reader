@@ -487,6 +487,7 @@ void ChapterHtmlSlimParser::emitCurrentPage() {
   }
   completePageFn(std::move(currentPage), xpathParagraphIndex, xpathListItemIndex, currentPageVisibleOffset);
   recentLineCount = 0;
+  currentPageHasTableRows = false;
   keepWithNextLines = 0;
   paragraphLinesOnPage = 0;
   pendingTrailingPageSpacing = 0;
@@ -1515,6 +1516,7 @@ void ChapterHtmlSlimParser::finishTableRow() {
       currentPageNextY = static_cast<int16_t>(currentPageNextY + cellGap + maxTopPadding);
     }
     const int16_t rowY = currentPageNextY;
+    currentPageHasTableRows = true;
     const size_t requiredCapacity = currentPage->elements.size() + columnCount;
     if (currentPage->elements.capacity() < requiredCapacity) {
       const size_t linesThatFit =
@@ -3323,7 +3325,7 @@ bool ChapterHtmlSlimParser::canCarry(const size_t carry) const {
 // (images, rules, drop caps, borders) are left as laid out.
 void ChapterHtmlSlimParser::justifyPageVertically() {
   constexpr int BOTTOM_GAP = 2;
-  if (!currentPage) return;
+  if (!currentPage || currentPageHasTableRows) return;
   auto& elements = currentPage->elements;
   const int count = static_cast<int>(elements.size());
   if (count < 2) return;

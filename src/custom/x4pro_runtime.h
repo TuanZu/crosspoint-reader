@@ -60,6 +60,7 @@ struct RuntimeState {
   bool verticalGuide = false;
   ReadingPreset preset = ReadingPreset::Normal;
   bool touchLocked = false;
+  bool statusBarHidden = false;
   WarmScheduleMode warmSched = WarmScheduleMode::Off;
 
   // Pomodoro state (hidden when mode == 0)
@@ -133,10 +134,19 @@ inline uint32_t currentEpochDay() {
   return static_cast<uint32_t>(era * 146097 + doe - 719468);
 }
 
+inline constexpr char READER_UI_CFG_PATH[] = "/.crosspoint/reader_ui.cfg";
+
 inline void loadConfigs() {
   auto& s = state();
   if (s.cfgLoaded) return;
   s.cfgLoaded = true;
+
+  HalFile uf;
+  if (Storage.openFileForRead("X4P", READER_UI_CFG_PATH, uf)) {
+    s.touchLocked = uf.read() == 1;
+    s.statusBarHidden = uf.read() == 1;
+    uf.close();
+  }
 
   HalFile f;
   if (Storage.openFileForRead("X4P", LINE_GUIDE_CFG_PATH, f)) {
@@ -171,6 +181,17 @@ inline void saveLineGuideCfg() {
         static_cast<uint8_t>(s.preset),
     };
     f.write(buf, 4);
+    f.close();
+  }
+}
+
+inline void saveReaderUiCfg() {
+  auto& s = state();
+  HalFile f;
+  if (Storage.openFileForWrite("X4P", READER_UI_CFG_PATH, f)) {
+    const uint8_t buf[2] = {static_cast<uint8_t>(s.touchLocked ? 1 : 0),
+                            static_cast<uint8_t>(s.statusBarHidden ? 1 : 0)};
+    f.write(buf, 2);
     f.close();
   }
 }

@@ -399,6 +399,8 @@ EpubReaderActivity::~EpubReaderActivity() {
 }
 
 bool EpubReaderActivity::loadBook() {
+  X4ProRuntime::loadConfigs();
+  gX4ProStatusBarHidden = X4ProRuntime::state().statusBarHidden;
   auto loadedEpub = makeUniqueNoThrow<Epub>(bookPath, "/.crosspoint");
   if (!loadedEpub) {
     LOG_ERR("ERS", "Failed to allocate EPUB object");
@@ -1060,6 +1062,15 @@ void EpubReaderActivity::loop() {
 
   int selectionX = 0;
   int selectionY = 0;
+  int unlockX = 0;
+  int unlockY = 0;
+  if (X4ProRuntime::state().touchLocked && mappedInput.wasScreenLongPress(unlockX, unlockY)) {
+    X4ProRuntime::state().touchLocked = false;
+    X4ProRuntime::saveReaderUiCfg();
+    haptic_feedback::touchAction();
+    requestUpdate();
+    return;
+  }
   if (!atEndOfBook && SETTINGS.touchReaderControls && mappedInput.wasScreenLongPress(selectionX, selectionY)) {
     automaticPageTurnActive = false;
     pendingManualTurn = 0;
@@ -1086,24 +1097,6 @@ void EpubReaderActivity::loop() {
     int touchX = 0;
     int touchY = 0;
     if (mappedInput.wasScreenTapped(touchX, touchY)) {
-      if (!X4ProRuntime::state().touchLocked && touchY >= renderer.getScreenHeight() - 36) {
-        gX4ProStatusBarHidden = !gX4ProStatusBarHidden;
-        // The usable viewport changes with the status bar. Preserve the current
-        // reading offset and rebuild this section with the new page height.
-        {
-          RenderLock lock;
-          if (section) {
-            rememberCurrentContentOffset();
-            cachedSpineIndex = currentSpineIndex;
-            cachedChapterTotalPageCount = section->pageCount;
-            nextPageNumber = section->currentPage;
-            section.reset();
-          }
-        }
-        haptic_feedback::touchAction();
-        requestUpdate();
-        return;
-      }
       std::string tappedHref;
       {
         RenderLock lock;
@@ -2377,8 +2370,7 @@ void EpubReaderActivity::renderBook() {
       lastSavedSpineIndex = currentSpineIndex;
       lastSavedPage = section->currentPage;
       lastSavedPageCount = estimatedTotalPages;
-      const int curPct = getProgressPercent();
-      if (curPct >= 99 && epub && !X4ProRuntime::isBookFinished(epub->getPath()) &&
+      if (getScreenshotInfo().endProgressPercent >= 100 && epub && !X4ProRuntime::isBookFinished(epub->getPath()) &&
           !X4ProRuntime::isAutoFinishBlocked(epub->getPath())) {
         X4ProRuntime::recordBookFinished(epub->getPath());
         if (SETTINGS.moveFinishedToReadFolder && !isInReadFolder(epub->getPath())) {
@@ -2589,7 +2581,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     // A4 gray planes replace the full page, including its clipping highlights.
     if (BoardConfig::isEegoA4()) drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
     if (absoluteImageGrayscale || needsTextGrayscale) {
-      page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+      EpubReaderUtils::renderPage(renderer, *page, fontId, orientedMarginLeft, orientedMarginTop);
     } else {
       page->renderImages(renderer, fontId, orientedMarginLeft, orientedMarginTop);
     }
@@ -2611,7 +2603,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     memcpy(renderer.getFrameBuffer(), pagePrerender.bw.get(), pagePrerender.planeBytes);
   } else {
     drewClippingHighlights = drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
-    page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+    EpubReaderUtils::renderPage(renderer, *page, fontId, orientedMarginLeft, orientedMarginTop);
   }
   {
     static uint32_t sLastPageKey = UINT32_MAX;
@@ -2947,7 +2939,7 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
     if (mode == GfxRenderer::BW || BoardConfig::isEegoA4()) {
       drawClippingHighlights(*p, fontId, marginTop, marginLeft, target);
     }
-    p->render(renderer, fontId, marginLeft, marginTop);
+    EpubReaderUtils::renderPage(renderer, *p, fontId, marginLeft, marginTop);
     renderer.endStripTarget();
   };
   renderPlane(GfxRenderer::BW, pre.bw.get(), 0xFF);
@@ -3136,6 +3128,7 @@ void EpubReaderActivity::renderStatusBar() const {
   if (!pomoBadge.empty()) {
     title = title.empty() ? pomoBadge : (pomoBadge + "  " + title);
   }
+  if (X4ProRuntime::state().touchLocked) title = "[Khóa]  " + title;
   GUI.drawStatusBar(renderer, bookProgress, currentPage, pageCount, title, 0, textYOffset, true, currentPageBookmarked,
                     section ? section->isBuilding() : false);
 }
@@ -3147,7 +3140,7 @@ void EpubReaderActivity::renderStatusBar() const {
 namespace {
 constexpr StrId kTextRowNames[] = {StrId::STR_FONT, StrId::STR_FONT_SIZE, StrId::STR_LINE_SPACING,
                                    StrId::STR_PARA_ALIGNMENT, StrId::STR_FOCUS_READING};
-constexpr int kTextRowCount = static_cast<int>(std::size(kTextRowNames)) + 9;
+constexpr int kTextRowCount = static_cast<int>(std::size(kTextRowNames)) + 10;
 }  // namespace
 
 bool EpubReaderActivity::usesToolbarMenu() const {
@@ -3175,6 +3168,7 @@ std::string EpubReaderActivity::textRowName(int row) const {
   if (row == 11) return "Đổi từ điển";
   if (row == 12) return "Lịch đèn vàng";
   if (row == 13) return "Nền tối tự động";
+  if (row == 14) return "Thanh trạng thái";
   return row >= 0 && row < static_cast<int>(std::size(kTextRowNames)) ? I18N.get(kTextRowNames[row]) : "";
 }
 
@@ -3208,6 +3202,8 @@ std::string EpubReaderActivity::textRowValue(int row) const {
       return X4ProRuntime::warmSchedLabel(X4ProRuntime::state().warmSched);
     case 13:
       return X4ProRuntime::darkSchedEnabled() ? "Bật" : "Tắt";
+    case 14:
+      return gX4ProStatusBarHidden ? "Ẩn" : "Hiện";
     default:
       return "";
   }
@@ -3659,28 +3655,30 @@ void EpubReaderActivity::handleOverlayInput() {
         discardOverlayPage();
         requestUpdate();
       } else if (panelIndex == 8) {
-        static uint8_t sPrevWarmth = 0;
-        static bool sSavedWarmth = false;
+        constexpr const char* PRESET_PREV_PATH = "/.crosspoint/preset_warm.txt";
+        const std::string savedWarmth = X4ProRuntime::readSmallFileText(PRESET_PREV_PATH, 16);
         auto& st = X4ProRuntime::state();
         st.preset = static_cast<X4ProRuntime::ReadingPreset>((static_cast<uint8_t>(st.preset) + 1) % 3);
         if (st.preset == X4ProRuntime::ReadingPreset::Focus) {
           st.guideMode = LineGuideMode::SparseDots;
+          SETTINGS.readingGuidelinesEnabled = 0;
           SETTINGS.focusReadingEnabled = 1;
           if (st.pomoMinutes == 0) X4ProRuntime::cyclePomodoro(millis());
         } else if (st.preset == X4ProRuntime::ReadingPreset::Night) {
           SETTINGS.focusReadingEnabled = 0;
           if (st.warmSched == X4ProRuntime::WarmScheduleMode::Off) {
-            if (!sSavedWarmth) {
-              sPrevWarmth = SETTINGS.frontlightWarmth;
-              sSavedWarmth = true;
+            if (savedWarmth.empty()) {
+              X4ProRuntime::writeSmallFileText(PRESET_PREV_PATH, std::to_string(SETTINGS.frontlightWarmth));
             }
             setReaderWarmth(75);
           }
         } else {
           SETTINGS.focusReadingEnabled = 0;
-          if (sSavedWarmth && st.warmSched == X4ProRuntime::WarmScheduleMode::Off) {
-            setReaderWarmth(sPrevWarmth);
-            sSavedWarmth = false;
+          if (!savedWarmth.empty() && st.warmSched == X4ProRuntime::WarmScheduleMode::Off) {
+            setReaderWarmth(static_cast<uint8_t>(std::clamp(atoi(savedWarmth.c_str()), 0, 100)));
+            Storage.remove(PRESET_PREV_PATH);
+            // The atomic writer keeps a backup that would otherwise be restored.
+            Storage.remove((std::string(PRESET_PREV_PATH) + ".bak").c_str());
           }
         }
         X4ProRuntime::saveLineGuideCfg();
@@ -3691,6 +3689,7 @@ void EpubReaderActivity::handleOverlayInput() {
       } else if (panelIndex == 10) {
         auto& st = X4ProRuntime::state();
         st.touchLocked = !st.touchLocked;
+        X4ProRuntime::saveReaderUiCfg();
         requestUpdate();
       } else if (panelIndex == 11) {
         X4ProRuntime::cycleDictionary();
@@ -3715,6 +3714,11 @@ void EpubReaderActivity::handleOverlayInput() {
         }
         X4ProRuntime::saveDarkSchedCfg();
         requestUpdate();
+      } else if (panelIndex == 14) {
+        gX4ProStatusBarHidden = !gX4ProStatusBarHidden;
+        X4ProRuntime::state().statusBarHidden = gX4ProStatusBarHidden;
+        X4ProRuntime::saveReaderUiCfg();
+        applyTextSettingLive();  // the page height changes, so lay the chapter out again
       } else {
         // Enum rows open the Settings-style option picker.
         showTextRowPopup(panelIndex);

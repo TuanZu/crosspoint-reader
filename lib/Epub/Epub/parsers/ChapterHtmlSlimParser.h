@@ -55,6 +55,8 @@ class ChapterHtmlSlimParser {
   // Trailing paragraph margin/extra spacing is provisional until the next line
   // is placed; discard it at a page boundary when it alone would strand a line.
   int16_t pendingTrailingPageSpacing = 0;
+  // Table cells share a row, so a page holding them is not spread vertically.
+  bool currentPageHasTableRows = false;
   int fontId;
   float lineCompression;
   bool extraParagraphSpacing;
