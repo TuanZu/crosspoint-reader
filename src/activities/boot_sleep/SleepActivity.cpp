@@ -1051,15 +1051,20 @@ uint32_t countVocabTsvWords() {
     hasTab = false;
     memset(head, 0, sizeof(head));
   };
+  // Read in blocks: a one-byte read takes the storage lock for every character.
+  char chunk[256];
   while (true) {
-    const int ch = f.read();
-    if (ch < 0) break;
-    if (ch == '\n') {
-      endLine();
-    } else if (ch != '\r') {
-      if (len < sizeof(head)) head[len] = static_cast<char>(ch);
-      ++len;
-      if (ch == '\t') hasTab = true;
+    const int n = f.read(chunk, sizeof(chunk));
+    if (n <= 0) break;
+    for (int i = 0; i < n; ++i) {
+      const char ch = chunk[i];
+      if (ch == '\n') {
+        endLine();
+      } else if (ch != '\r') {
+        if (len < sizeof(head)) head[len] = ch;
+        ++len;
+        if (ch == '\t') hasTab = true;
+      }
     }
   }
   endLine();

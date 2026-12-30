@@ -1117,7 +1117,11 @@ void LibraryListActivity::loadGenres() {
   if (!index.isOpen()) return;
 
   auto cache = loadGenreCacheFile();
-  bool cacheDirty = false;
+  // Reading tags means opening each EPUB, so the cache is saved in batches: a
+  // power-off part way through keeps what was already read.
+  constexpr uint16_t SAVE_EVERY = 20;
+  uint16_t unsaved = 0;
+  bool popupShown = false;
   std::unordered_map<std::string, uint16_t> countMap;
   const uint16_t total = index.bookCount();
   std::string path;
@@ -1134,10 +1138,19 @@ void LibraryListActivity::loadGenres() {
     if (it != cache.end()) {
       joined = it->second;
     } else {
-      if (!cacheDirty) GUI.drawPopup(renderer, "Đang đọc thể loại...");
+      if (!popupShown || unsaved == 0) {
+        char message[64];
+        snprintf(message, sizeof(message), "Đang đọc thể loại... %u/%u", static_cast<unsigned>(r),
+                 static_cast<unsigned>(total));
+        GUI.drawPopup(renderer, message);
+        popupShown = true;
+      }
       joined = readEpubSubjectsJoined(path);
       cache[path] = joined;
-      cacheDirty = true;
+      if (++unsaved >= SAVE_EVERY) {
+        saveGenreCacheFile(cache);
+        unsaved = 0;
+      }
     }
     const auto tags = splitPipeTags(joined);
     if (tags.empty()) {
@@ -1146,7 +1159,7 @@ void LibraryListActivity::loadGenres() {
       for (const auto& t : tags) countMap[t]++;
     }
   }
-  if (cacheDirty) saveGenreCacheFile(cache);
+  if (unsaved > 0) saveGenreCacheFile(cache);
 
   genreNames.reserve(countMap.size());
   for (const auto& kv : countMap) genreNames.push_back(kv.first);
