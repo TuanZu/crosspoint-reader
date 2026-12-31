@@ -639,7 +639,7 @@ void enterDeepSleep(bool fromTimeout = false) {
   }
 
 #if FREEINK_DEVICE_PICCO
-  const bool wakeOnHeldButton = holdSleepWhileUsbPowered();
+  bool wakeOnHeldButton = holdSleepWhileUsbPowered();
 #else
   bool wakeOnHeldButton = false;
 #endif
