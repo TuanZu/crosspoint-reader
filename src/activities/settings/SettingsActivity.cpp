@@ -337,11 +337,12 @@ void SettingsActivity::toggleSelectedSetting() {
       };
       if (valuePtr == &CrossPointSettings::uiTheme) {
         std::vector<std::string> themeLabels;
-        themeLabels.reserve(enumLabels.size() + 1);
+        themeLabels.reserve(enumLabels.size() + 2);
         for (const StrId id : enumLabels) {
           themeLabels.emplace_back(I18N.get(id));
         }
         themeLabels.emplace_back("Zenix");
+        themeLabels.emplace_back("HALO");
         optionPopup.show(setting.nameId, std::move(themeLabels), currentValue, std::move(onSelect));
       } else {
         optionPopup.show(setting.nameId, enumLabels.data(), static_cast<int>(enumLabels.size()), currentValue,
@@ -718,11 +719,10 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
 #if CROSSPOINT_DESSEN_APPS
   if (setting.action == SettingAction::HomeApp) {
     const std::string p = SETTINGS.customHomeApp;
-    if (p.empty()) return tr(STR_DEFAULT_VALUE);
+    if (p.empty()) return "Default";
     const size_t slash = p.find_last_of('/');  // ".../plugins/<name>/app.bin" -> <name>
     const size_t prev = slash == std::string::npos ? std::string::npos : p.find_last_of('/', slash - 1);
-    return (slash != std::string::npos && prev != std::string::npos) ? p.substr(prev + 1, slash - prev - 1)
-                                                                     : "Tùy chỉnh";
+    return (slash != std::string::npos && prev != std::string::npos) ? p.substr(prev + 1, slash - prev - 1) : "Custom";
   }
 #endif
   if (setting.type == SettingType::ENUM && setting.valuePtr != nullptr) {
@@ -731,6 +731,9 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
     const uint8_t value = SETTINGS.*(setting.valuePtr);
     if (setting.valuePtr == &CrossPointSettings::uiTheme && value == CrossPointSettings::UI_THEME::ZENIX) {
       return "Zenix";
+    }
+    if (setting.valuePtr == &CrossPointSettings::uiTheme && value == CrossPointSettings::UI_THEME::HALO) {
+      return "HALO";
     }
     const auto enumLabels = setting.enumLabels();
     if (value >= enumLabels.size()) return "";
