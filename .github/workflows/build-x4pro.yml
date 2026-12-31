@@ -56,6 +56,13 @@ jobs:
           A=src/activities
           overlay src/CrossPointSettings.h src/CrossPointSettings.h
           overlay src/custom/x4pro_runtime.h src/custom/x4pro_runtime.h
+          for cf in mine/src/custom/*; do
+            if [ -f "$cf" ]; then
+              mkdir -p src/custom
+              cp "$cf" "src/custom/$(basename "$cf")"
+              echo "OK  $cf -> src/custom/$(basename "$cf")"
+            fi
+          done
           overlay src/util/DictionaryRegistry.cpp src/util/DictionaryRegistry.cpp
           overlay src/vocabulary/VocabularyStore.cpp src/vocabulary/VocabularyStore.cpp
           overlay $A/home/HomeActivity.h $A/home/HomeActivity.h
