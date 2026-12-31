@@ -126,8 +126,10 @@ inline std::string sentenceAround(const std::string& text, const std::string& te
     size_t b = a + maxBytes < end ? a + maxBytes : end;
     if (a > start) {
       const size_t sp = text.find(' ', a);
-      if (sp != std::string::npos && sp < hit) a = sp + 1;
-      else a = hit;
+      if (sp != std::string::npos && sp < hit)
+        a = sp + 1;
+      else
+        a = hit;
       cutHead = true;
     }
     if (b < end) {
