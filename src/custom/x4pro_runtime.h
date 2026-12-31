@@ -18,6 +18,7 @@
 
 #include "CrossPointSettings.h"
 #include "util/DictionaryRegistry.h"
+#include "x4pro_study.h"
 
 namespace X4ProRuntime {
 
@@ -73,6 +74,7 @@ struct RuntimeState {
   // Home dashboard blocks (More menu)
   bool homeWeather = true;
   bool homeSuggest = true;
+  bool readerRecap = true;
   WarmScheduleMode warmSched = WarmScheduleMode::Off;
 
   // Pomodoro state (hidden when mode == 0)
@@ -166,6 +168,7 @@ inline void loadConfigs() {
   if (Storage.openFileForRead("X4P", "/.crosspoint/home_ui.cfg", hf)) {
     s.homeWeather = hf.read() != 0;
     s.homeSuggest = hf.read() != 0;
+    s.readerRecap = hf.read() != 0;  // -1 on an older 2-byte file: stays on
     hf.close();
   }
 
@@ -221,7 +224,8 @@ constexpr const char* HOME_UI_CFG_PATH = "/.crosspoint/home_ui.cfg";
 
 inline void saveHomeUiCfg() {
   const auto& st = state();
-  const uint8_t data[2] = {static_cast<uint8_t>(st.homeWeather ? 1 : 0), static_cast<uint8_t>(st.homeSuggest ? 1 : 0)};
+  const uint8_t data[3] = {static_cast<uint8_t>(st.homeWeather ? 1 : 0), static_cast<uint8_t>(st.homeSuggest ? 1 : 0),
+                           static_cast<uint8_t>(st.readerRecap ? 1 : 0)};
   if (!Storage.exists("/.crosspoint")) Storage.mkdir("/.crosspoint");
   HalFile f;
   if (Storage.openFileForWrite("X4P", HOME_UI_CFG_PATH, f)) f.write(data, sizeof(data));
@@ -2057,6 +2061,140 @@ inline bool toggleBookFinished(const std::string& path) {
     saveStatsAtomic();
   }
   return false;
+}
+
+// --- "Where was I" reminder: last day each book was open -------------------
+inline constexpr char LAST_READ_PATH[] = "/.crosspoint/last_read.tsv";
+
+// Records that `path` was opened today and returns the days since the time before (0 if unknown).
+inline uint32_t noteBookOpened(const std::string& path) {
+  const uint32_t today = currentEpochDay();
+  if (path.empty() || today == 0) return 0;
+  const std::string old = readSmallFileText(LAST_READ_PATH, 12288);
+  std::string out = path + "\t" + std::to_string(today) + "\n";
+  uint32_t last = 0;
+  size_t kept = 1;
+  for (size_t pos = 0, nl; (nl = old.find('\n', pos)) != std::string::npos; pos = nl + 1) {
+    const size_t tab = old.find('\t', pos);
+    if (tab == std::string::npos || tab > nl) continue;
+    if (old.compare(pos, tab - pos, path) == 0) {
+      last = static_cast<uint32_t>(strtoul(old.c_str() + tab + 1, nullptr, 10));
+    } else if (kept < 48 && out.size() + (nl - pos) < 12000) {
+      out.append(old, pos, nl - pos + 1);
+      ++kept;
+    }
+  }
+  if (last != today) writeSmallFileText(LAST_READ_PATH, out);
+  return (last != 0 && today > last) ? today - last : 0;
+}
+
+// --- Finish-by goal: one book, one date ------------------------------------
+inline constexpr char FINISH_GOAL_PATH[] = "/.crosspoint/finish_goal.txt";
+
+struct FinishGoal {
+  std::string path;
+  uint32_t dueDay = 0;
+  uint32_t stampDay = 0;  // day startPct was taken
+  int startPct = 0;
+};
+
+inline FinishGoal& finishGoal() {
+  static FinishGoal goal;
+  static bool loaded = false;
+  if (!loaded) {
+    loaded = true;
+    const std::string data = readSmallFileText(FINISH_GOAL_PATH, 1024);
+    const size_t nl = data.find('\n');
+    if (nl != std::string::npos) {
+      const char* p = data.c_str() + nl + 1;
+      char* end = nullptr;
+      goal.dueDay = static_cast<uint32_t>(strtoul(p, &end, 10));
+      goal.stampDay = static_cast<uint32_t>(strtoul(end, &end, 10));
+      goal.startPct = static_cast<int>(strtol(end, &end, 10));
+      if (goal.dueDay != 0) goal.path = data.substr(0, nl);
+    }
+  }
+  return goal;
+}
+
+inline void saveFinishGoal() {
+  const FinishGoal& g = finishGoal();
+  writeSmallFileText(FINISH_GOAL_PATH, g.path.empty()
+                                           ? std::string()
+                                           : g.path + "\n" + std::to_string(g.dueDay) + "\n" +
+                                                 std::to_string(g.stampDay) + "\n" + std::to_string(g.startPct) + "\n");
+}
+
+// days == 0 removes the goal. Returns false when the clock is not set.
+inline bool setFinishGoal(const std::string& path, const uint32_t days, const int pct) {
+  const uint32_t today = currentEpochDay();
+  if (days != 0 && today == 0) return false;
+  FinishGoal& g = finishGoal();
+  g.path = days ? path : std::string();
+  g.dueDay = days ? today + days - 1 : 0;
+  g.stampDay = days ? today : 0;
+  g.startPct = pct > 0 ? pct : 0;
+  saveFinishGoal();
+  return true;
+}
+
+// Takes today's starting point the first time the goal book is seen each day.
+inline void touchFinishGoal(const std::string& path, const int pct) {
+  FinishGoal& g = finishGoal();
+  const uint32_t today = currentEpochDay();
+  if (g.path.empty() || g.path != path || today == 0 || g.stampDay == today || pct < 0) return;
+  g.stampDay = today;
+  g.startPct = pct;
+  saveFinishGoal();
+}
+
+// Short line for the reading card; empty when this book has no goal.
+inline std::string finishGoalLabel(const std::string& path, const int pct) {
+  const FinishGoal& g = finishGoal();
+  const uint32_t today = currentEpochDay();
+  if (g.path.empty() || g.path != path || today == 0) return {};
+  if (pct >= 99) return "đã đọc xong";
+  touchFinishGoal(path, pct);
+  if (today > g.dueDay) return "quá hạn " + std::to_string(today - g.dueDay) + " ngày";
+  const int left = x4study::dailyTarget(g.startPct, today, g.dueDay) - (pct - g.startPct);
+  if (left <= 0) return "đạt mục tiêu hôm nay";
+  return "hôm nay đọc thêm " + std::to_string(left) + "%";
+}
+
+// --- Vocabulary in context: the sentence a saved word came from ------------
+inline constexpr char VOCAB_SENTENCE_PATH[] = "/.crosspoint/vocab_sentences.tsv";
+inline constexpr size_t VOCAB_SENTENCE_MAX_BYTES = 24576;
+
+// Rows are "word \t term as printed \t sentence", newest first.
+inline void saveVocabSentence(const std::string& word, const std::string& term, const std::string& sentence) {
+  if (word.empty() || term.empty() || sentence.empty()) return;
+  const std::string old = readSmallFileText(VOCAB_SENTENCE_PATH, VOCAB_SENTENCE_MAX_BYTES);
+  const std::string key = x4study::lowered(word) + "\t";
+  std::string out = key + term + "\t" + sentence + "\n";
+  for (size_t pos = 0, nl; (nl = old.find('\n', pos)) != std::string::npos; pos = nl + 1) {
+    if (old.compare(pos, key.size(), key) == 0) continue;
+    if (out.size() + (nl - pos) + 1 > VOCAB_SENTENCE_MAX_BYTES) break;
+    out.append(old, pos, nl - pos + 1);
+  }
+  writeSmallFileText(VOCAB_SENTENCE_PATH, out);
+}
+
+inline bool findVocabSentence(const std::string& table, const std::string& word, std::string& term,
+                              std::string& sentence) {
+  const std::string key = x4study::lowered(word) + "\t";
+  size_t pos = 0;
+  if (table.compare(0, key.size(), key) != 0) {
+    pos = table.find("\n" + key);
+    if (pos == std::string::npos) return false;
+    ++pos;
+  }
+  const size_t a = pos + key.size();
+  const size_t tab = table.find('\t', a);
+  const size_t nl = table.find('\n', a);
+  if (tab == std::string::npos || nl == std::string::npos || tab > nl) return false;
+  term = table.substr(a, tab - a);
+  sentence = table.substr(tab + 1, nl - tab - 1);
+  return true;
 }
 
 inline void saveCachedWeather(const CachedWeather& w) {

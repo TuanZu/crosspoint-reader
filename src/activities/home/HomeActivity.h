@@ -120,6 +120,7 @@ class HomeActivity final : public Activity {
     std::string ipa;
     std::string example;
     std::string hanviet;
+    std::string blanked;  // sentence from the book with the word removed
   };
   bool zenixDashboardEnabled = true;
   ZenixView zenixView = ZenixView::Dashboard;

@@ -172,6 +172,7 @@ void DictionaryDefinitionActivity::onEnter() {
   g_ddSavedFlash = false;
   g_ddSavedWord.clear();
   Activity::onEnter();
+  sourceHeadword = content.headword;
   initialLayoutFailed = !prepareDefinition(content);
   if (initialLayoutFailed) {
     content.lines.clear();
@@ -642,7 +643,7 @@ void DictionaryDefinitionActivity::startSelection(const int x, const int y) {
 }
 
 void DictionaryDefinitionActivity::loop() {
-  {
+  if (!plainViewer) {
     int tx = 0, ty = 0;
     if (mappedInput.wasScreenTapped(tx, ty)) {
       const int sw = renderer.getScreenWidth();
@@ -658,6 +659,13 @@ void DictionaryDefinitionActivity::loop() {
               if (s.first == content.headword) def = s.second;
             }
             appendWordToReadingTsv(content.headword, def);
+            // Only the word taken from the page has a sentence, not words followed inside a definition.
+            if (content.headword == sourceHeadword) {
+              X4ProRuntime::saveVocabSentence(content.headword, sourceTerm, sourceSentence);
+              if (x4study::lowered(sourceTerm) != x4study::lowered(content.headword)) {
+                X4ProRuntime::saveVocabSentence(sourceTerm, sourceTerm, sourceSentence);
+              }
+            }
           }
           requestUpdate();
           return;
@@ -814,7 +822,7 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), lookup ? tr(STR_LOOKUP) : "", (currentPage > 0 ? "<" : ""),
                                             (currentPage + 1 < totalPages ? ">" : ""));
   // Compact StarDict quick-action pills above footer hints: [A-V/V-A]  [+ Ôn tập]
-  {
+  if (!plainViewer) {
     const int sw = renderer.getScreenWidth();
     const int sh = renderer.getScreenHeight();
     const int pillY = sh - 90;

@@ -16,6 +16,7 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <TrustedTime.h>
+#include <Utf8.h>
 #include <WiFi.h>
 #include <esp_system.h>
 
@@ -35,6 +36,7 @@
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
+#include "DictionaryDefinitionActivity.h"
 #include "DictionaryWordSelectActivity.h"
 #include "EpubReaderBookmarksActivity.h"
 #include "EpubReaderChapterSelectionActivity.h"
@@ -64,8 +66,10 @@
 #include "clippings/ClippingsManager.h"
 #include "components/UITheme.h"
 #include "custom/x4pro_runtime.h"
+#include "custom/x4pro_study.h"
 #include "fontIds.h"
 #include "sync/SyncEngine.h"
+#include "util/BookProgress.h"
 #include "util/BookmarkUtil.h"
 #include "util/ButtonNavigator.h"
 #include "util/PluginEvents.h"
@@ -921,6 +925,58 @@ void EpubReaderActivity::openClippings() {
   });
 }
 
+// First page of the session is on screen: after a few days away, show the lines
+// read just before. Returns true when the reminder was opened.
+bool EpubReaderActivity::maybeShowRecap() {
+  const std::string path = epub->getPath();
+  X4ProRuntime::touchFinishGoal(path, loadBookProgress(path));
+  const uint32_t away = X4ProRuntime::noteBookOpened(path);
+  X4ProRuntime::loadConfigs();
+  if (away < 3 || !X4ProRuntime::state().readerRecap) return false;
+
+  std::string text;
+  {
+    RenderLock lock;
+    if (!section) return false;
+    const bool atChapterStart = section->currentPage <= 0;
+    if (atChapterStart && currentSpineIndex <= 0) return false;
+    // At the top of a chapter there is no earlier page here, so show where it starts.
+    auto page = section->loadPage(atChapterStart ? 0 : section->currentPage - 1);
+    if (!page) return false;
+    std::string body;
+    for (const auto& element : page->elements) {
+      if (element->getTag() != TAG_PageLine) continue;
+      const TextBlock* block = static_cast<const PageLine&>(*element).getBlock();
+      if (!block || !block->valid()) continue;
+      for (uint16_t i = 0; i < block->wordCount(); ++i) x4study::appendWord(body, block->wordText(i), i == 0);
+    }
+    if (body.empty()) return false;
+    constexpr size_t MAX_BYTES = 420;
+    if (body.size() > MAX_BYTES) {
+      if (atChapterStart) {
+        const size_t sp = body.rfind(' ', MAX_BYTES);
+        body = body.substr(0, sp == std::string::npos ? utf8SafeTruncateBuffer(body.data(), MAX_BYTES) : sp) +
+               " \xE2\x80\xA6";
+      } else {
+        const size_t sp = body.find(' ', body.size() - MAX_BYTES);
+        if (sp != std::string::npos) body = "\xE2\x80\xA6 " + body.substr(sp + 1);
+      }
+    }
+    const int toc = section->getTocIndexForPage(section->currentPage);
+    const int tocIndex = toc >= 0 ? toc : epub->getTocIndexForSpineIndex(currentSpineIndex);
+    if (tocIndex >= 0) text = epub->getTocItem(tocIndex).title + "\n\n";
+    text += body;
+  }
+  text += "\n\nBấm Quay lại để đọc tiếp.";
+
+  auto viewer =
+      makeUniqueNoThrow<DictionaryDefinitionActivity>(renderer, mappedInput, "Lần trước đọc đến", std::move(text));
+  if (!viewer) return false;
+  viewer->setPlainViewer();
+  startActivityForResult(std::move(viewer), [this](const ActivityResult&) { requestUpdate(); });
+  return true;
+}
+
 void EpubReaderActivity::loop() {
   if (gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity()) {
     X4ProRuntime::recordReadingInput(millis());
@@ -955,6 +1011,10 @@ void EpubReaderActivity::loop() {
   }
 
   rememberBookOnceRendered();
+  if (bookRemembered && !recapChecked) {
+    recapChecked = true;
+    if (maybeShowRecap()) return;
+  }
 
   // The radio stopped for a chapter build: once the render task has let go of the lock, that page
   // is on screen; once the build tick below has finished the chapter, no parser is left alive and

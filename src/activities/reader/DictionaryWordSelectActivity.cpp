@@ -10,6 +10,7 @@
 #include "DictionaryDefinitionActivity.h"
 #include "EpubReaderUtils.h"
 #include "components/UITheme.h"
+#include "custom/x4pro_study.h"
 
 namespace {
 
@@ -61,6 +62,20 @@ void DictionaryWordSelectActivity::performLookup() {
   const bool found = ok && dict.lookup(lookupText.c_str(), definition, headword, &result);
 
   if (found) {
+    const std::string term = x4study::trimTerm(lookupText);
+    std::string sentence;
+    if (page) {
+      std::string pageText;
+      for (const auto& element : page->elements) {
+        if (element->getTag() != TAG_PageLine) continue;
+        const TextBlock* block = static_cast<const PageLine&>(*element).getBlock();
+        if (!block || !block->valid()) continue;
+        for (uint16_t i = 0; i < block->wordCount(); ++i) {
+          x4study::appendWord(pageText, block->wordText(i), i == 0);
+        }
+      }
+      sentence = x4study::sentenceAround(pageText, term);
+    }
     {
       RenderLock lock;
       popup = Popup::None;
@@ -80,6 +95,7 @@ void DictionaryWordSelectActivity::performLookup() {
       requestUpdate();
       return;
     }
+    activity->setSource(term, std::move(sentence));
     startActivityForResult(std::move(activity), [this](const ActivityResult& result) {
       setResult(ActivityResult{result});
       finish();

@@ -56,6 +56,10 @@ jobs:
           A=src/activities
           overlay src/CrossPointSettings.h src/CrossPointSettings.h
           overlay src/custom/x4pro_runtime.h src/custom/x4pro_runtime.h
+          overlay src/custom/x4pro_study.h src/custom/x4pro_study.h
+          overlay $A/reader/DictionaryDefinitionActivity.h $A/reader/DictionaryDefinitionActivity.h
+          overlay $A/reader/DictionaryWordSelectActivity.cpp $A/reader/DictionaryWordSelectActivity.cpp
+          overlay $A/reader/EpubReaderActivity.h $A/reader/EpubReaderActivity.h
           overlay src/util/DictionaryRegistry.cpp src/util/DictionaryRegistry.cpp
           overlay src/vocabulary/VocabularyStore.cpp src/vocabulary/VocabularyStore.cpp
           overlay $A/home/HomeActivity.h $A/home/HomeActivity.h

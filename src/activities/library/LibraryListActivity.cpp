@@ -639,11 +639,14 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
 
   const bool isFinished = X4ProRuntime::isBookFinished(path);
   const char* finLabel = isFinished ? "Bỏ đánh dấu đã đọc" : "Đánh dấu đã đọc";
+  const char* goalLabel = "Hẹn ngày đọc xong";
   const char* STORE_OPTIONS[] = {
-      tr(STR_OPEN), finLabel, "Thống kê đọc", tr(STR_REMOVE_FROM_RECENTS), tr(STR_DELETE), tr(STR_LIBRARY_REBUILD)};
-  const char* INDEX_OPTIONS[] = {tr(STR_OPEN), finLabel, "Thống kê đọc", tr(STR_DELETE), tr(STR_LIBRARY_REBUILD)};
+      tr(STR_OPEN), finLabel, "Thống kê đọc", tr(STR_REMOVE_FROM_RECENTS), tr(STR_DELETE), tr(STR_LIBRARY_REBUILD),
+      goalLabel};
+  const char* INDEX_OPTIONS[] = {tr(STR_OPEN), finLabel, "Thống kê đọc", tr(STR_DELETE), tr(STR_LIBRARY_REBUILD),
+                                 goalLabel};
   app.clearTapFlash();
-  optionPopup.show(tr(STR_LIBRARY), title.c_str(), isStoreRow ? STORE_OPTIONS : INDEX_OPTIONS, isStoreRow ? 6 : 5, 0,
+  optionPopup.show(tr(STR_LIBRARY), title.c_str(), isStoreRow ? STORE_OPTIONS : INDEX_OPTIONS, isStoreRow ? 7 : 6, 0,
                    [this, path, title, isStoreRow](const int choice) {
                      swallowHeldReleases();
                      switch (choice) {
@@ -692,12 +695,32 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
                            promptRebuildIndex();
                          break;
                        case 5:
-                         if (isStoreRow) promptRebuildIndex();
+                         if (isStoreRow)
+                           promptRebuildIndex();
+                         else
+                           promptFinishGoal(path, title);
+                         break;
+                       case 6:
+                         promptFinishGoal(path, title);
                          break;
                        default:
                          break;
                      }
                    });
+  requestUpdate();
+}
+
+void LibraryListActivity::promptFinishGoal(const std::string& path, const std::string& title) {
+  const char* OPTIONS[] = {"Trong 7 ngày", "Trong 14 ngày", "Trong 30 ngày", "Bỏ hẹn", "Đóng"};
+  optionPopup.show("Hẹn ngày đọc xong", title.c_str(), OPTIONS, 5, 1, [this, path](const int choice) {
+    swallowHeldReleases();
+    if (choice >= 0 && choice <= 3) {
+      static constexpr uint32_t DAYS[] = {7, 14, 30, 0};
+      const bool ours = X4ProRuntime::finishGoal().path == path;
+      if (DAYS[choice] != 0 || ours) X4ProRuntime::setFinishGoal(path, DAYS[choice], shownProgress(path));
+    }
+    requestUpdate();
+  });
   requestUpdate();
 }
 
@@ -1435,9 +1458,15 @@ int LibraryListActivity::progressFor(const std::string& path) {
   return percent;
 }
 
+int LibraryListActivity::shownProgress(const std::string& path) {
+  if (X4ProRuntime::isBookFinished(path)) return 100;
+  const int percent = progressFor(path);
+  // Unmarked by hand after reading to the end: it counts as still being read.
+  return (percent >= 100 && X4ProRuntime::isAutoFinishBlocked(path)) ? 99 : percent;
+}
+
 bool LibraryListActivity::matchesStatus(const std::string& path) {
-  const bool marked = X4ProRuntime::isBookFinished(path);
-  const int percent = marked ? 100 : progressFor(path);
+  const int percent = shownProgress(path);
   if (statusFilter == StatusFilter::Finished) return percent >= 100;
   if (statusFilter == StatusFilter::Reading) return percent >= 0 && percent < 100;
   return percent < 0;
@@ -1658,8 +1687,7 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
     if (!groupsCollapsed) {
       const std::string bookPath = bookPathFor(entry);
       if (!bookPath.empty()) {
-        const bool marked = X4ProRuntime::isBookFinished(bookPath);
-        const int percent = marked ? 100 : progressFor(bookPath);
+        const int percent = shownProgress(bookPath);
         if (percent >= 0) {
           std::string& value = winValues[static_cast<size_t>(rows)];
           value = percent >= 100 ? std::string("Xong") : std::to_string(percent) + "%";

@@ -38,6 +38,7 @@
 #include "WifiCredentialStore.h"
 #include "components/UITheme.h"
 #include "custom/x4pro_runtime.h"
+#include "custom/x4pro_study.h"
 #include "fontIds.h"
 #include "network/HttpDownloader.h"
 #include "util/BookProgress.h"
@@ -1011,7 +1012,7 @@ void HomeActivity::render(RenderLock&&) {
       for (int i = 0; i < 3; ++i) addTarget(gZenixBookMenuX + 6, gZenixBookMenuY + 48 + i * 52 + 3, 284, 46);
     } else if (zenixMoreOpen && (zenixView == ZenixView::Dashboard || zenixView == ZenixView::Vocab)) {
       gZenixTargetMode = 1;
-      for (int i = 0; i < 9; ++i) addTarget(pageWidth - 350 + 6, pageHeight - 66 - 492 + 12 + i * 52 + 1, 324, 50);
+      for (int i = 0; i < 10; ++i) addTarget(pageWidth - 350 + 6, pageHeight - 66 - 546 + 12 + i * 52 + 1, 324, 50);
     } else if (zenixView == ZenixView::Dashboard && !gZenixDictHistOpen) {
       gZenixTargetMode = 0;
       const ZenixHomeLayout lay = zenixHomeLayout();
@@ -1489,6 +1490,8 @@ void HomeActivity::loadZenixVocab() {
   std::vector<VocabCard> reviewLater;
   reviewLater.reserve(64);
   X4ProRuntime::loadVocabSrs();
+  const std::string sentences =
+      X4ProRuntime::readSmallFileText(X4ProRuntime::VOCAB_SENTENCE_PATH, X4ProRuntime::VOCAB_SENTENCE_MAX_BYTES);
 
   // Buffered: one SD call per 512 bytes instead of one per byte
   uint8_t rbuf[512];
@@ -1555,6 +1558,12 @@ void HomeActivity::loadZenixVocab() {
     card.ipa = row.ipa;
     card.example = row.example;
     card.hanviet = row.hanviet;
+    std::string term;
+    std::string sentence;
+    if (X4ProRuntime::findVocabSentence(sentences, wText, term, sentence)) {
+      card.blanked = x4study::blankOut(sentence, term);
+      if (!card.blanked.empty()) card.example = std::move(sentence);
+    }
     if (due)
       zenixCards.push_back(std::move(card));
     else
@@ -2018,9 +2027,12 @@ void HomeActivity::renderZenixDashboard() {
     if (pct > 0) {
       renderer.fillRoundedRect(tx + 1, barY + 1, std::max(6, (tw - 2) * pct / 100), 8, 4, Color::Black);
     }
-    char pBuf[48];
+    char pBuf[72];
     const int estMinLeft = gZenixMinutesLeft;
-    if (estMinLeft >= 60) {
+    const std::string goal = X4ProRuntime::finishGoalLabel(cur.path, pct);
+    if (!goal.empty()) {
+      snprintf(pBuf, sizeof(pBuf), "%d%%  ·  %s", pct, goal.c_str());
+    } else if (estMinLeft >= 60) {
       snprintf(pBuf, sizeof(pBuf), "%d%%  ·  ~%dh%02d còn lại", pct, estMinLeft / 60, estMinLeft % 60);
     } else if (estMinLeft > 0) {
       snprintf(pBuf, sizeof(pBuf), "%d%%  ·  ~%d phút còn lại", pct, estMinLeft);
@@ -2949,6 +2961,18 @@ void HomeActivity::renderZenixFlashcard() {
 
   const bool validIpa = !card.ipa.empty() && (card.ipa.front() == '/' || card.ipa.front() == '[');
   const std::string ipaDisp = validIpa ? sanitizeZenixIpa(card.ipa) : std::string();
+  if (!zenixCardBack && !card.blanked.empty()) {
+    // Word met in a book: ask for it inside its sentence.
+    const ZenixFit ask = fitZenixText(renderer, {NOTOSANS_14_FONT_ID, UI_12_FONT_ID, UI_10_FONT_ID}, card.blanked,
+                                      w - 80, cardH - 2 * (lh12 + 36), EpdFontFamily::REGULAR);
+    int ay = 98 + (cardH - ask.height()) / 2;
+    for (const auto& line : ask.lines) {
+      renderer.drawCenteredText(ask.fontId, ay, line.c_str(), true);
+      ay += ask.lineH;
+    }
+    renderer.drawCenteredText(UI_12_FONT_ID, 98 + cardH - lh12 - 20, "Đoán từ còn thiếu, chạm để xem", true);
+    return;
+  }
   if (!zenixCardBack) {
     const std::string frontIpa = X4ProRuntime::vocabHideIpa() ? std::string() : ipaDisp;
     const int ipaH = frontIpa.empty() ? 0 : (8 + lh12);
@@ -2985,7 +3009,8 @@ void HomeActivity::renderZenixFlashcard() {
   cy += 16;
   // The answer gets whatever is left of the card; Han-Viet and the example keep room only if they exist.
   const int cardBottom = 98 + cardH - 12;
-  const int reserved = (card.hanviet.empty() ? 0 : lh12 + 10) + (card.example.empty() ? 0 : 2 * (lh12 + 2) + 10);
+  const int reserved = (card.hanviet.empty() ? 0 : lh12 + 10) +
+                       (card.example.empty() ? 0 : (card.blanked.empty() ? 2 : 4) * (lh12 + 2) + 10);
   const ZenixFit meaning = fitZenixText(renderer, {UI_12_FONT_ID, UI_10_FONT_ID}, card.meaning, w - 88,
                                         cardBottom - cy - reserved, EpdFontFamily::BOLD);
   for (const auto& line : meaning.lines) {
@@ -3332,7 +3357,7 @@ void HomeActivity::renderZenixMorePopup() {
   const int w = renderer.getScreenWidth();
   const int h = renderer.getScreenHeight();
   X4ProRuntime::loadConfigs();
-  const int pw = 336, ph = 492;
+  const int pw = 336, ph = 546;
   const int px = w - pw - 14, py = h - 66 - ph;
   const auto& st = X4ProRuntime::state();
   renderer.fillRoundedRect(px + 3, py + 3, pw, ph, 14, Color::Black);
@@ -3342,19 +3367,20 @@ void HomeActivity::renderZenixMorePopup() {
   const std::string pomoItem = std::string("Pomodoro: ") + X4ProRuntime::pomodoroValueLabel();
   const std::string quoteItem =
       std::string("Trích dẫn: ") + X4ProRuntime::quoteSourceModeLabel(X4ProRuntime::loadQuoteSourceMode());
-  const char* items[9] = {"Truyền tệp",
-                          "Lịch sử tra từ",
-                          pomoItem.c_str(),
-                          quoteItem.c_str(),
-                          "Cập nhật thời tiết",
-                          "Sao lưu / Khôi phục",
-                          "Cài đặt",
-                          st.homeWeather ? "Thời tiết: Bật" : "Thời tiết: Tắt",
-                          st.homeSuggest ? "Gợi ý Nên đọc: Bật" : "Gợi ý Nên đọc: Tắt"};
+  const char* items[10] = {"Truyền tệp",
+                           "Lịch sử tra từ",
+                           pomoItem.c_str(),
+                           quoteItem.c_str(),
+                           "Cập nhật thời tiết",
+                           "Sao lưu / Khôi phục",
+                           "Cài đặt",
+                           st.homeWeather ? "Thời tiết: Bật" : "Thời tiết: Tắt",
+                           st.homeSuggest ? "Gợi ý Nên đọc: Bật" : "Gợi ý Nên đọc: Tắt",
+                           st.readerRecap ? "Nhắc chỗ đang đọc: Bật" : "Nhắc chỗ đang đọc: Tắt"};
   const int rowH = 52;
   const int lh12 = zenixLineH(renderer, UI_12_FONT_ID);
   const int textOffY = (rowH - lh12) / 2;
-  for (int i = 0; i < 9; ++i) {
+  for (int i = 0; i < 10; ++i) {
     const int iy = py + 12 + i * rowH;
     if (i > 0) renderer.drawLine(px + 42, iy, px + pw - 16, iy, true);
 
@@ -3411,8 +3437,10 @@ void HomeActivity::renderZenixMorePopup() {
         break;
       case 7:  // On/off boxes for the Home blocks
       case 8:
+      case 9:
         renderer.drawRoundedRect(ix + 1, icy + 1, 12, 12, 1, 2, true);
-        if (i == 7 ? st.homeWeather : st.homeSuggest) renderer.fillRect(ix + 4, icy + 4, 6, 6, true);
+        if (i == 7 ? st.homeWeather : (i == 8 ? st.homeSuggest : st.readerRecap))
+          renderer.fillRect(ix + 4, icy + 4, 6, 6, true);
         break;
       default:
         break;
@@ -3491,9 +3519,9 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
     return true;
   }
   if (zenixMoreOpen) {
-    const int pw = 336, ph = 492;
+    const int pw = 336, ph = 546;
     const int px = w - pw - 14, py = h - 66 - ph;
-    if (tx >= px && tx <= px + pw && ty >= py + 12 && ty < py + 12 + 9 * 52) {
+    if (tx >= px && tx <= px + pw && ty >= py + 12 && ty < py + 12 + 10 * 52) {
       const int row = (ty - (py + 12)) / 52;
       zenixMoreOpen = false;
       haptic_feedback::touchAction();
@@ -3534,14 +3562,17 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
           onSettingsOpen();
           return true;
         case 7:
-        case 8: {
+        case 8:
+        case 9: {
           {
             RenderLock lock;  // the render task reads these while drawing
             auto& st = X4ProRuntime::state();
             if (row == 7)
               st.homeWeather = !st.homeWeather;
-            else
+            else if (row == 8)
               st.homeSuggest = !st.homeSuggest;
+            else
+              st.readerRecap = !st.readerRecap;
             X4ProRuntime::saveHomeUiCfg();
           }
           requestUpdate();

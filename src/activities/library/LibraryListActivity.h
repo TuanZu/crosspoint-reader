@@ -131,6 +131,8 @@ class LibraryListActivity final : public UiTabListActivity {
   bool matchesStatus(const std::string& path);
   // Saved percentage or -1, remembered so scrolling does not reread the card.
   int progressFor(const std::string& path);
+  int shownProgress(const std::string& path);
+  void promptFinishGoal(const std::string& path, const std::string& title);
   // Path of a book row; empty for folder and genre-name rows.
   std::string bookPathFor(int entry);
   std::unordered_map<std::string, int> progressCache;

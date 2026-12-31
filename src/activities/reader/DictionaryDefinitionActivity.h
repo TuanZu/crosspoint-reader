@@ -27,6 +27,13 @@ class DictionaryDefinitionActivity final : public Activity {
         htmlDefinition(htmlDefinition) {}
 
   bool enableLookup(Dictionary& dictionary, std::string&& query);
+  // The looked-up text and the sentence it came from, kept for "+ Ôn tập".
+  void setSource(std::string term, std::string sentence) {
+    sourceTerm = std::move(term);
+    sourceSentence = std::move(sentence);
+  }
+  // Plain text viewer: no dictionary pills.
+  void setPlainViewer() { plainViewer = true; }
 
   void onEnter() override;
   void onExit() override;
@@ -37,6 +44,11 @@ class DictionaryDefinitionActivity final : public Activity {
   // One wrapped display line: a byte span of `definition`. Wrapping keeps
   // lines under the screen width, so uint16_t length is ample.
   struct PlainSelectionLine;
+
+  std::string sourceTerm;
+  std::string sourceSentence;
+  std::string sourceHeadword;
+  bool plainViewer = false;
 
   struct Line {
     uint32_t start;
