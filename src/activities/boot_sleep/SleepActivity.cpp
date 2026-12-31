@@ -16,6 +16,8 @@
 #include <Memory.h>
 #include <PNGdec.h>
 #include <Xtc.h>
+#include <driver/gpio.h>
+#include <esp_sleep.h>
 
 #include <algorithm>
 #include <cmath>
@@ -864,7 +866,8 @@ void SleepActivity::onEnter() {
   // night-mode reader render.
   display.setInverted(false);
 
-  if (SETTINGS.uiTheme == CrossPointSettings::UI_THEME::ZENIX) {
+  if (SETTINGS.uiTheme == CrossPointSettings::UI_THEME::ZENIX ||
+      SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::FLIP_CLOCK) {
     if (APP_STATE.lastSleepFromReader) {
       ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
       GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
@@ -1776,6 +1779,68 @@ static int drawZenixThirdNumber(const GfxRenderer& renderer, int penX, const int
   return penX;
 }
 
+// One flip-clock card: white digit on black, split across the middle.
+void drawFlipCard(const GfxRenderer& renderer, const int x, const int y, const int w, const int h, const char digit) {
+  renderer.fillRoundedRect(x, y, w, h, 12, Color::Black);
+  for (const auto& g : kZenixDateGlyphs) {
+    if (g.ch != digit) continue;
+    const int gx = x + (w - g.adv) / 2 + g.xoff;
+    const int gy = y + (h - kZenixDateGlyphs[0].h) / 2 + kZenixDateGlyphs[0].top - g.top;
+    const int bpr = (g.w + 7) / 8;
+    for (int row = 0; row < g.h; ++row) {
+      int runStart = -1;
+      for (int col = 0; col <= g.w; ++col) {
+        const bool on = col < g.w && (kZenixDateBitmap[g.offset + row * bpr + (col >> 3)] & (0x80 >> (col & 7))) != 0;
+        if (on && runStart < 0) {
+          runStart = col;
+        } else if (!on && runStart >= 0) {
+          renderer.fillRect(gx + runStart, gy + row, col - runStart, 1, false);
+          runStart = -1;
+        }
+      }
+    }
+    break;
+  }
+  // Split line and the two hinge notches.
+  renderer.fillRect(x, y + h / 2 - 1, w, 3, false);
+  renderer.fillRect(x, y + h / 2 - 8, 4, 17, false);
+  renderer.fillRect(x + w - 4, y + h / 2 - 8, 4, 17, false);
+}
+
+// Fills the header area (above the first divider). `live` is false for a frame
+// that will not be updated any more, so it says when the time was taken.
+void drawFlipClockHeader(const GfxRenderer& renderer, const bool live) {
+  const int w = renderer.getScreenWidth();
+  renderer.fillRect(0, 0, w, 198, false);
+  char digits[5] = "----";
+  char date[64] = "Chưa đặt giờ";
+  const time_t nowSec = X4ProRuntime::wallClockNow();
+  if (X4ProRuntime::isRtcValid(nowSec)) {
+    struct tm t{};
+    localtime_r(&nowSec, &t);
+    static const char* kDays[7] = {"Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"};
+    snprintf(digits, sizeof(digits), "%02d%02d", t.tm_hour % 100, t.tm_min % 100);
+    snprintf(date, sizeof(date), "%s  ·  %02d/%02d/%04d", kDays[t.tm_wday % 7], t.tm_mday, t.tm_mon + 1,
+             t.tm_year + 1900);
+  }
+  if (!live) renderer.drawCenteredText(SMALL_FONT_ID, 6, "Giờ lúc ngủ", true);
+  constexpr int CARD_W = 92, CARD_H = 120, GAP = 8, COLON = 24, TOP = 32;
+  int x = (w - (4 * CARD_W + 2 * GAP + COLON)) / 2;
+  for (int i = 0; i < 4; ++i) {
+    drawFlipCard(renderer, x, TOP, CARD_W, CARD_H, digits[i]);
+    x += CARD_W + (i == 1 ? COLON : GAP);
+    if (i == 1) {
+      renderer.fillRoundedRect(x - COLON / 2 - 5, TOP + 36, 10, 10, 5, Color::Black);
+      renderer.fillRoundedRect(x - COLON / 2 - 5, TOP + CARD_H - 46, 10, 10, 5, Color::Black);
+    }
+  }
+  renderer.drawCenteredText(UI_12_FONT_ID, TOP + CARD_H + 10, date, true, EpdFontFamily::BOLD);
+}
+
+// Whether this device can keep the clock running while asleep.
+constexpr bool FLIP_CLOCK_TICKS = FREEINK_DEVICE_X4PRO;
+constexpr int FLIP_CLOCK_MIN_BATTERY = 20;
+
 // Layout for 480x800 portrait: one 32px margin, hairline rules instead of boxes.
 void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
   const int w = renderer.getScreenWidth();
@@ -1800,9 +1865,16 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
     snprintf(dmLabel, sizeof(dmLabel), "%02d/%02d", t.tm_mday, t.tm_mon + 1);
   }
   // The screen is not redrawn while asleep, so say when the date is from.
-  const std::string header = dayLabel;
-  renderer.drawCenteredText(UI_12_FONT_ID, 30, header.c_str(), true, EpdFontFamily::BOLD);
-  drawZenixHugeDate(renderer, 80, dmLabel);
+  if (SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::FLIP_CLOCK) {
+    const time_t valid = X4ProRuntime::wallClockNow();
+    const bool live = FLIP_CLOCK_TICKS && X4ProRuntime::isRtcValid(valid) &&
+                      powerManager.getBatteryPercentage() > FLIP_CLOCK_MIN_BATTERY;
+    drawFlipClockHeader(renderer, live);
+  } else {
+    const std::string header = dayLabel;
+    renderer.drawCenteredText(UI_12_FONT_ID, 30, header.c_str(), true, EpdFontFamily::BOLD);
+    drawZenixHugeDate(renderer, 80, dmLabel);
+  }
   int y = 200;
   renderer.drawLine(M, y, w - M, y, true);
 
@@ -1964,7 +2036,8 @@ void SleepActivity::renderDefaultSleepScreen() const {
   const auto pageHeight = renderer.getScreenHeight();
 
   renderer.clearScreen();
-  if (pageWidth <= pageHeight && SETTINGS.uiTheme == CrossPointSettings::UI_THEME::ZENIX) {
+  if (pageWidth <= pageHeight && (SETTINGS.uiTheme == CrossPointSettings::UI_THEME::ZENIX ||
+                                  SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::FLIP_CLOCK)) {
     drawZenixSleepDashboardImpl(renderer);
     renderer.displayBuffer(kSleepClean);
     return;
@@ -2281,4 +2354,44 @@ void SleepActivity::renderLastScreenSleepScreen() const {
 void SleepActivity::renderBlankSleepScreen() const {
   renderer.clearScreen();
   renderer.displayBuffer(kSleepClean);
+}
+
+bool runFlipClockTicker(GfxRenderer& renderer, HalGPIO& gpio) {
+  if (!FLIP_CLOCK_TICKS) return false;
+  const auto pin = static_cast<gpio_num_t>(BoardConfig::ACTIVE.input.power);
+  const bool activeHigh = BoardConfig::ACTIVE.input.powerActiveHigh;
+  const int pressed = activeHigh ? HIGH : LOW;
+  pinMode(pin, activeHigh ? INPUT_PULLDOWN : INPUT_PULLUP);
+  // The press that asked for sleep may still be down; it must not end the clock.
+  while (digitalRead(pin) == pressed) delay(20);
+  delay(50);
+  display.controllerIdle();
+
+  uint32_t updates = 0;
+  while (true) {
+    const time_t nowSec = X4ProRuntime::wallClockNow();
+    if (!X4ProRuntime::isRtcValid(nowSec)) return false;
+    // Just past the next minute.
+    const uint64_t waitUs = (60 - static_cast<uint64_t>(nowSec % 60)) * 1000000ULL + 300000ULL;
+    esp_sleep_enable_timer_wakeup(waitUs);
+    gpio_wakeup_enable(pin, activeHigh ? GPIO_INTR_HIGH_LEVEL : GPIO_INTR_LOW_LEVEL);
+    esp_sleep_enable_gpio_wakeup();
+    const esp_err_t slept = esp_light_sleep_start();
+    const bool byTimer = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER;
+    gpio_wakeup_disable(pin);
+    // Disabling keeps the level type, which a later pinMode() would turn into an interrupt storm.
+    gpio_set_intr_type(pin, GPIO_INTR_DISABLE);
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+    if (digitalRead(pin) == pressed) return true;
+    if (slept != ESP_OK) return false;  // never spin with the chip awake
+    if (!byTimer) continue;
+
+    const bool live = powerManager.getBatteryPercentage() > FLIP_CLOCK_MIN_BATTERY;
+    drawFlipClockHeader(renderer, live);
+    // A cleaner refresh now and then keeps ghost digits from building up.
+    ++updates;
+    renderer.displayBuffer(!live || updates % 30 == 0 ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+    display.controllerIdle();
+    if (!live) return false;
+  }
 }

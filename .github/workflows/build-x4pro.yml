@@ -57,6 +57,10 @@ jobs:
           overlay src/CrossPointSettings.h src/CrossPointSettings.h
           overlay src/custom/x4pro_runtime.h src/custom/x4pro_runtime.h
           overlay src/custom/x4pro_study.h src/custom/x4pro_study.h
+          overlay src/main.cpp src/main.cpp
+          overlay src/SettingsList.cpp src/SettingsList.cpp
+          overlay lib/I18n/translations/english.yaml lib/I18n/translations/english.yaml
+          overlay $A/boot_sleep/SleepActivity.h $A/boot_sleep/SleepActivity.h
           overlay $A/reader/DictionaryDefinitionActivity.h $A/reader/DictionaryDefinitionActivity.h
           overlay $A/reader/DictionaryWordSelectActivity.cpp $A/reader/DictionaryWordSelectActivity.cpp
           overlay $A/reader/EpubReaderActivity.h $A/reader/EpubReaderActivity.h

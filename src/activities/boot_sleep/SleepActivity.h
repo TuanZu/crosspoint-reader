@@ -6,6 +6,13 @@
 class Bitmap;
 class HalFile;
 
+class HalGPIO;
+
+// Flip clock sleep screen: after it is painted, light-sleeps and redraws the
+// clock each minute. Returns true when the power button ended it (still held),
+// false when it stopped on its own and the device should deep sleep as usual.
+bool runFlipClockTicker(GfxRenderer& renderer, HalGPIO& gpio);
+
 class SleepActivity final : public Activity {
  public:
   explicit SleepActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool fromTimeout = false)

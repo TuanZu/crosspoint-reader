@@ -54,6 +54,7 @@
 #include "WifiCredentialStore.h"
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
+#include "activities/boot_sleep/SleepActivity.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -640,8 +641,13 @@ void enterDeepSleep(bool fromTimeout = false) {
 #if FREEINK_DEVICE_PICCO
   const bool wakeOnHeldButton = holdSleepWhileUsbPowered();
 #else
-  const bool wakeOnHeldButton = false;
+  bool wakeOnHeldButton = false;
 #endif
+
+  // Flip clock: stay in light sleep and redraw each minute until the power button.
+  if (!isQuickResumeSleep && SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::FLIP_CLOCK) {
+    wakeOnHeldButton = runFlipClockTicker(renderer, gpio);
+  }
 
   halTiltSensor.deepSleep();
   display.deepSleep();
