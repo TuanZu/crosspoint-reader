@@ -476,7 +476,6 @@ static int gZenixBookMenuX = 16;
 static int gZenixBookMenuY = 180;
 static bool gZenixRestoreArmed = false;  // destructive actions need two taps
 static bool gZenixClearArmed = false;
-static bool gZenixLyraArmed = false;  // "Về giao diện Lyra" tapped once
 
 // Physical-button focus: render() lists what can be activated, loop() moves through the list
 struct ZenixTarget {
@@ -594,7 +593,6 @@ void HomeActivity::loop() {
       }
       return;
     }
-    if (!zenixMoreOpen) gZenixLyraArmed = false;
     if (gZenixWxConnecting) {
       int cx = 0, cy = 0;
       const int sh = renderer.getScreenHeight();
@@ -1013,7 +1011,7 @@ void HomeActivity::render(RenderLock&&) {
       for (int i = 0; i < 3; ++i) addTarget(gZenixBookMenuX + 6, gZenixBookMenuY + 48 + i * 52 + 3, 284, 46);
     } else if (zenixMoreOpen && (zenixView == ZenixView::Dashboard || zenixView == ZenixView::Vocab)) {
       gZenixTargetMode = 1;
-      for (int i = 0; i < 10; ++i) addTarget(pageWidth - 350 + 6, pageHeight - 66 - 544 + 12 + i * 52 + 1, 324, 50);
+      for (int i = 0; i < 9; ++i) addTarget(pageWidth - 350 + 6, pageHeight - 66 - 492 + 12 + i * 52 + 1, 324, 50);
     } else if (zenixView == ZenixView::Dashboard && !gZenixDictHistOpen) {
       gZenixTargetMode = 0;
       const ZenixHomeLayout lay = zenixHomeLayout();
@@ -3334,7 +3332,7 @@ void HomeActivity::renderZenixMorePopup() {
   const int w = renderer.getScreenWidth();
   const int h = renderer.getScreenHeight();
   X4ProRuntime::loadConfigs();
-  const int pw = 336, ph = 544;
+  const int pw = 336, ph = 492;
   const int px = w - pw - 14, py = h - 66 - ph;
   const auto& st = X4ProRuntime::state();
   renderer.fillRoundedRect(px + 3, py + 3, pw, ph, 14, Color::Black);
@@ -3344,20 +3342,19 @@ void HomeActivity::renderZenixMorePopup() {
   const std::string pomoItem = std::string("Pomodoro: ") + X4ProRuntime::pomodoroValueLabel();
   const std::string quoteItem =
       std::string("Trích dẫn: ") + X4ProRuntime::quoteSourceModeLabel(X4ProRuntime::loadQuoteSourceMode());
-  const char* items[10] = {"Truyền tệp",
-                           "Lịch sử tra từ",
-                           pomoItem.c_str(),
-                           quoteItem.c_str(),
-                           "Cập nhật thời tiết",
-                           "Sao lưu / Khôi phục",
-                           gZenixLyraArmed ? "Chạm lần nữa - Lyra" : "Về giao diện Lyra",
-                           "Cài đặt",
-                           st.homeWeather ? "Thời tiết: Bật" : "Thời tiết: Tắt",
-                           st.homeSuggest ? "Gợi ý Nên đọc: Bật" : "Gợi ý Nên đọc: Tắt"};
+  const char* items[9] = {"Truyền tệp",
+                          "Lịch sử tra từ",
+                          pomoItem.c_str(),
+                          quoteItem.c_str(),
+                          "Cập nhật thời tiết",
+                          "Sao lưu / Khôi phục",
+                          "Cài đặt",
+                          st.homeWeather ? "Thời tiết: Bật" : "Thời tiết: Tắt",
+                          st.homeSuggest ? "Gợi ý Nên đọc: Bật" : "Gợi ý Nên đọc: Tắt"};
   const int rowH = 52;
   const int lh12 = zenixLineH(renderer, UI_12_FONT_ID);
   const int textOffY = (rowH - lh12) / 2;
-  for (int i = 0; i < 10; ++i) {
+  for (int i = 0; i < 9; ++i) {
     const int iy = py + 12 + i * rowH;
     if (i > 0) renderer.drawLine(px + 42, iy, px + pw - 16, iy, true);
 
@@ -3406,21 +3403,16 @@ void HomeActivity::renderZenixMorePopup() {
         renderer.drawLine(ix + 4, icy + 7, ix + 7, icy + 10, true);
         renderer.drawLine(ix + 10, icy + 7, ix + 7, icy + 10, true);
         break;
-      case 6:  // Switch back to Lyra
-        renderer.drawRoundedRect(ix + 1, icy + 2, 12, 10, 1, 2, true);
-        renderer.drawLine(ix + 4, icy + 7, ix + 10, icy + 7, true);
-        renderer.drawLine(ix + 4, icy + 7, ix + 6, icy + 5, true);
-        break;
-      case 7:  // Settings sliders
+      case 6:  // Settings sliders
         renderer.drawLine(ix + 1, icy + 4, ix + 13, icy + 4, true);
         renderer.fillRect(ix + 4, icy + 2, 3, 5, true);
         renderer.drawLine(ix + 1, icy + 10, ix + 13, icy + 10, true);
         renderer.fillRect(ix + 9, icy + 8, 3, 5, true);
         break;
-      case 8:  // On/off boxes for the Home blocks
-      case 9:
+      case 7:  // On/off boxes for the Home blocks
+      case 8:
         renderer.drawRoundedRect(ix + 1, icy + 1, 12, 12, 1, 2, true);
-        if (i == 8 ? st.homeWeather : st.homeSuggest) renderer.fillRect(ix + 4, icy + 4, 6, 6, true);
+        if (i == 7 ? st.homeWeather : st.homeSuggest) renderer.fillRect(ix + 4, icy + 4, 6, 6, true);
         break;
       default:
         break;
@@ -3428,7 +3420,7 @@ void HomeActivity::renderZenixMorePopup() {
 
     const std::string lbl = renderer.truncatedText(UI_12_FONT_ID, items[i], pw - 76);
     renderer.drawText(UI_12_FONT_ID, px + 42, iy + textOffY, lbl.c_str(), true);
-    if (i == 0 || i == 1 || i == 5 || i == 7) {
+    if (i == 0 || i == 1 || i == 5 || i == 6) {
       const int rx = px + pw - 20;
       const int ry = iy + rowH / 2;
       renderer.drawLine(rx - 4, ry - 4, rx, ry, true);
@@ -3499,13 +3491,12 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
     return true;
   }
   if (zenixMoreOpen) {
-    const int pw = 336, ph = 544;
+    const int pw = 336, ph = 492;
     const int px = w - pw - 14, py = h - 66 - ph;
-    if (tx >= px && tx <= px + pw && ty >= py + 12 && ty < py + 12 + 10 * 52) {
+    if (tx >= px && tx <= px + pw && ty >= py + 12 && ty < py + 12 + 9 * 52) {
       const int row = (ty - (py + 12)) / 52;
       zenixMoreOpen = false;
       haptic_feedback::touchAction();
-      if (row != 6) gZenixLyraArmed = false;
       switch (row) {
         case 0:
           onFileTransferOpen();
@@ -3540,26 +3531,14 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
           requestUpdate();
           return true;
         case 6:
-          if (!gZenixLyraArmed) {
-            gZenixLyraArmed = true;
-            zenixMoreOpen = true;
-            requestUpdate();
-            return true;
-          }
-          SETTINGS.uiTheme = CrossPointSettings::UI_THEME::LYRA;
-          SETTINGS.saveToFile();
-          UITheme::getInstance().reload();
-          onGoHome();
-          return true;
-        case 7:
           onSettingsOpen();
           return true;
-        case 8:
-        case 9: {
+        case 7:
+        case 8: {
           {
             RenderLock lock;  // the render task reads these while drawing
             auto& st = X4ProRuntime::state();
-            if (row == 8)
+            if (row == 7)
               st.homeWeather = !st.homeWeather;
             else
               st.homeSuggest = !st.homeSuggest;

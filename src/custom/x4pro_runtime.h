@@ -86,7 +86,9 @@ struct RuntimeState {
   // Reading stats + 180s idle guard
   bool statsLoaded = false;
   uint32_t lastActivityMs = 0;
-  uint32_t activeSecAccum = 0;
+  uint32_t activeMsAccum = 0;
+  uint32_t pageShownMs = 0;
+  bool pagePending = false;
   uint32_t todayMinutes = 0;
   uint32_t todayPages = 0;
   uint32_t dailyGoalMinutes = 30;
@@ -522,30 +524,67 @@ inline void flushStats() {
   saveStatsAtomic();
 }
 
+// Reading time runs between signs of life in the reader: page changes, touches and key presses.
+// A longer silence is credited as IDLE_CUTOFF_MS, so a slowly read page is not lost entirely.
+inline constexpr uint32_t PAGE_DWELL_MS = 3000UL;  // shorter than this is flipping, not reading
+
+inline void creditReadingTime(uint32_t nowMs, bool creditLongGap) {
+  auto& s = state();
+  if (s.lastActivityMs == 0) return;
+  uint32_t deltaMs = nowMs - s.lastActivityMs;
+  if (deltaMs > IDLE_CUTOFF_MS) deltaMs = creditLongGap ? IDLE_CUTOFF_MS : 0;
+  s.activeMsAccum += deltaMs;
+  while (s.activeMsAccum >= 60000UL) {
+    s.activeMsAccum -= 60000UL;
+    ++s.todayMinutes;
+    ++s.weekMinutes[6];
+    ++s.monthMinutes;
+    ++s.yearMinutes;
+  }
+}
+
+inline void countPendingPage(uint32_t nowMs) {
+  auto& s = state();
+  if (!s.pagePending) return;
+  s.pagePending = false;
+  if (nowMs - s.pageShownMs < PAGE_DWELL_MS) return;
+  ++s.todayPages;
+  if ((s.todayPages % 5UL) == 0UL) saveStatsAtomic();
+}
+
+// A new page is on screen.
 inline void recordPageActivity(uint32_t nowMs) {
   loadStats();
   auto& s = state();
   rollDayIfNeeded(currentEpochDay());
-  ++s.todayPages;
-
-  if (s.lastActivityMs != 0 && nowMs > s.lastActivityMs) {
-    const uint32_t deltaMs = nowMs - s.lastActivityMs;
-    // Idle guard: ignore gaps longer than 3 minutes (never count away/idle time)
-    if (deltaMs <= IDLE_CUTOFF_MS) {
-      s.activeSecAccum += deltaMs / 1000UL;
-      while (s.activeSecAccum >= 60UL) {
-        s.activeSecAccum -= 60UL;
-        ++s.todayMinutes;
-        ++s.weekMinutes[6];
-        ++s.monthMinutes;
-        ++s.yearMinutes;
-      }
-    }
-  }
+  creditReadingTime(nowMs, true);
+  countPendingPage(nowMs);
+  s.pagePending = true;
+  s.pageShownMs = nowMs;
   s.lastActivityMs = nowMs;
-  if ((s.todayPages % 5UL) == 0UL) {
-    saveStatsAtomic();
+}
+
+// A touch or key press in the reader.
+inline void recordReadingInput(uint32_t nowMs) {
+  auto& s = state();
+  // A held finger reports on every loop pass; once a second is plenty.
+  if (s.lastActivityMs != 0 && nowMs - s.lastActivityMs < 1000UL) return;
+  loadStats();
+  rollDayIfNeeded(currentEpochDay());
+  creditReadingTime(nowMs, true);
+  s.lastActivityMs = nowMs;
+}
+
+// The reader is closing (exit or sleep). A long silence before this means nobody was reading.
+inline void stopReadingClock(uint32_t nowMs) {
+  auto& s = state();
+  if (s.statsLoaded) {
+    rollDayIfNeeded(currentEpochDay());
+    creditReadingTime(nowMs, false);
+    countPendingPage(nowMs);
   }
+  s.pagePending = false;
+  s.lastActivityMs = 0;
 }
 
 // ---------------------------------------------------------------------------

@@ -371,6 +371,7 @@ void applyWarmSchedule() {
 }  // namespace
 
 EpubReaderActivity::~EpubReaderActivity() {
+  X4ProRuntime::stopReadingClock(millis());
   ImageBlock::setExtractor(nullptr, nullptr);
   // ActivityManager destroys activities with its RenderLock already held;
   // taking another here self-deadlocks (renderingMutex is non-recursive).
@@ -921,6 +922,9 @@ void EpubReaderActivity::openClippings() {
 }
 
 void EpubReaderActivity::loop() {
+  if (gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity()) {
+    X4ProRuntime::recordReadingInput(millis());
+  }
   X4ProRuntime::tickPomodoro(millis());
   if (X4ProRuntime::pomodoroNotice() != 0) {
     X4ProRuntime::pomodoroNotice() = 0;
@@ -2607,7 +2611,8 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     static uint32_t sLastPageKey = UINT32_MAX;
     const uint32_t pageKey =
         (static_cast<uint32_t>(currentSpineIndex) << 16) | static_cast<uint16_t>(section ? section->currentPage : 0);
-    if (pageKey != sLastPageKey) {
+    // Also restart the clock when the same page is reopened.
+    if (pageKey != sLastPageKey || !X4ProRuntime::state().pagePending) {
       sLastPageKey = pageKey;
       X4ProRuntime::recordPageActivity(millis());
     }
