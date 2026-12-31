@@ -1450,11 +1450,14 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
 }
 
 int LibraryListActivity::progressFor(const std::string& path) {
-  const auto it = progressCache.find(path);
-  if (it != progressCache.end()) return it->second;
-  if (progressCache.size() >= 128) progressCache.clear();
+  constexpr size_t MAX_CACHED = 2048;  // 16 KB
+  const auto hash = static_cast<uint32_t>(std::hash<std::string>{}(path));
+  const auto before = [](const std::pair<uint32_t, int8_t>& e, const uint32_t h) { return e.first < h; };
+  auto it = std::lower_bound(progressCache.begin(), progressCache.end(), hash, before);
+  if (it != progressCache.end() && it->first == hash) return it->second;
   const int percent = loadBookProgress(path);
-  progressCache.emplace(path, percent);
+  // Past the cap new books are read each time; the cached ones stay useful.
+  if (progressCache.size() < MAX_CACHED) progressCache.insert(it, {hash, static_cast<int8_t>(percent)});
   return percent;
 }
 

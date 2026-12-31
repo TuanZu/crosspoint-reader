@@ -63,7 +63,7 @@ struct ZenixHomeLayout {
 ZenixHomeLayout zenixHomeLayout() {
   X4ProRuntime::loadConfigs();
   if (X4ProRuntime::state().homeSuggest) return {236, 144, 216, 340};
-  return {320, 200, 300, 460};
+  return {340, 200, 300, 484};
 }
 }  // namespace
 
@@ -1490,8 +1490,6 @@ void HomeActivity::loadZenixVocab() {
   std::vector<VocabCard> reviewLater;
   reviewLater.reserve(64);
   X4ProRuntime::loadVocabSrs();
-  const std::string sentences =
-      X4ProRuntime::readSmallFileText(X4ProRuntime::VOCAB_SENTENCE_PATH, X4ProRuntime::VOCAB_SENTENCE_MAX_BYTES);
 
   // Buffered: one SD call per 512 bytes instead of one per byte
   uint8_t rbuf[512];
@@ -1558,12 +1556,6 @@ void HomeActivity::loadZenixVocab() {
     card.ipa = row.ipa;
     card.example = row.example;
     card.hanviet = row.hanviet;
-    std::string term;
-    std::string sentence;
-    if (X4ProRuntime::findVocabSentence(sentences, wText, term, sentence)) {
-      card.blanked = x4study::blankOut(sentence, term);
-      if (!card.blanked.empty()) card.example = std::move(sentence);
-    }
     if (due)
       zenixCards.push_back(std::move(card));
     else
@@ -1572,6 +1564,23 @@ void HomeActivity::loadZenixVocab() {
   f.close();
   if (zenixCards.empty() && !reviewLater.empty()) {
     zenixCards = std::move(reviewLater);
+  }
+  // Attach the book sentences: one pass over the file for all loaded cards.
+  if (!zenixCards.empty()) {
+    std::unordered_map<std::string, size_t> byWord;
+    for (size_t i = 0; i < zenixCards.size(); ++i) byWord.emplace(x4study::lowered(zenixCards[i].word), i);
+    std::string word;
+    std::string term;
+    std::string sentence;
+    X4ProRuntime::forEachVocabSentenceLine([&](const std::string& line) {
+      if (!X4ProRuntime::parseVocabSentence(line, word, term, sentence)) return true;
+      const auto it = byWord.find(word);
+      if (it == byWord.end()) return true;
+      VocabCard& card = zenixCards[it->second];
+      card.blanked = x4study::blankOut(sentence, term);
+      if (!card.blanked.empty()) card.example = std::move(sentence);
+      return true;
+    });
   }
   if (X4ProRuntime::vocabShuffle() && zenixCards.size() > 1) {
     for (size_t i = zenixCards.size() - 1; i > 0; --i) {
@@ -2039,7 +2048,11 @@ void HomeActivity::renderZenixDashboard() {
     } else {
       snprintf(pBuf, sizeof(pBuf), "%d%%", pct);
     }
-    const std::string pShort = renderer.truncatedText(UI_10_FONT_ID, pBuf, tw);
+    // Narrow column: drop the percentage (the bar already shows it) before cutting words off.
+    const char* fit = pBuf;
+    const char* sep = strstr(pBuf, "·  ");
+    if (sep && renderer.getTextWidth(UI_10_FONT_ID, pBuf) > tw) fit = sep + strlen("·  ");
+    const std::string pShort = renderer.truncatedText(UI_10_FONT_ID, fit, tw);
     renderer.drawText(UI_10_FONT_ID, tx, progTxtY, pShort.c_str(), true);
 
     renderer.fillRoundedRect(btnX, btnY, btnW, btnH, 20, Color::Black);

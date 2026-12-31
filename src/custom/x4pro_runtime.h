@@ -2157,43 +2157,85 @@ inline std::string finishGoalLabel(const std::string& path, const int pct) {
   touchFinishGoal(path, pct);
   if (today > g.dueDay) return "quá hạn " + std::to_string(today - g.dueDay) + " ngày";
   const int left = x4study::dailyTarget(g.startPct, today, g.dueDay) - (pct - g.startPct);
-  if (left <= 0) return "đạt mục tiêu hôm nay";
-  return "hôm nay đọc thêm " + std::to_string(left) + "%";
+  if (left <= 0) return "đã đạt hôm nay";
+  return "nay đọc thêm " + std::to_string(left) + "%";
 }
 
 // --- Vocabulary in context: the sentence a saved word came from ------------
 inline constexpr char VOCAB_SENTENCE_PATH[] = "/.crosspoint/vocab_sentences.tsv";
-inline constexpr size_t VOCAB_SENTENCE_MAX_BYTES = 24576;
+inline constexpr size_t VOCAB_SENTENCE_MAX_BYTES = 98304;  // about 450 words
+
+// Calls fn(line) for each complete line until it returns false. Reads in small
+// chunks, so the file is never held in RAM.
+template <typename Fn>
+inline void forEachVocabSentenceLine(Fn fn) {
+  recoverFromBak(VOCAB_SENTENCE_PATH);
+  HalFile f;
+  if (!Storage.openFileForRead("X4P", VOCAB_SENTENCE_PATH, f)) return;
+  char chunk[512];
+  std::string line;
+  size_t total = 0;
+  bool more = true;
+  while (more && total < VOCAB_SENTENCE_MAX_BYTES) {
+    const int n = f.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
+    if (n <= 0) break;
+    total += static_cast<size_t>(n);
+    for (int i = 0; more && i < n; ++i) {
+      if (chunk[i] != '\n') {
+        if (line.size() < 1024) line.push_back(chunk[i]);
+        continue;
+      }
+      more = fn(line);
+      line.clear();
+    }
+  }
+  f.close();
+}
 
 // Rows are "word \t term as printed \t sentence", newest first.
 inline void saveVocabSentence(const std::string& word, const std::string& term, const std::string& sentence) {
   if (word.empty() || term.empty() || sentence.empty()) return;
-  const std::string old = readSmallFileText(VOCAB_SENTENCE_PATH, VOCAB_SENTENCE_MAX_BYTES);
   const std::string key = x4study::lowered(word) + "\t";
-  std::string out = key + term + "\t" + sentence + "\n";
-  for (size_t pos = 0, nl; (nl = old.find('\n', pos)) != std::string::npos; pos = nl + 1) {
-    if (old.compare(pos, key.size(), key) == 0) continue;
-    if (out.size() + (nl - pos) + 1 > VOCAB_SENTENCE_MAX_BYTES) break;
-    out.append(old, pos, nl - pos + 1);
+  const std::string row = key + term + "\t" + sentence + "\n";
+  const std::string tmp = std::string(VOCAB_SENTENCE_PATH) + ".tmp";
+  const std::string bak = std::string(VOCAB_SENTENCE_PATH) + ".bak";
+  if (!Storage.exists("/.crosspoint")) Storage.mkdir("/.crosspoint");
+  HalFile out;
+  if (!Storage.openFileForWrite("X4P", tmp.c_str(), out)) return;
+  size_t total = 0;
+  bool ok = true;
+  const auto put = [&](const std::string& data) {
+    ok = ok && out.write(reinterpret_cast<const uint8_t*>(data.data()), data.size()) == data.size();
+    total += data.size();
+  };
+  put(row);
+  forEachVocabSentenceLine([&](const std::string& line) {
+    if (line.compare(0, key.size(), key) == 0) return true;
+    if (total + line.size() + 1 > VOCAB_SENTENCE_MAX_BYTES) return false;
+    put(line + "\n");
+    return ok;
+  });
+  out.close();
+  if (!ok) {
+    Storage.remove(tmp.c_str());  // card full: keep the old file
+    return;
   }
-  writeSmallFileText(VOCAB_SENTENCE_PATH, out);
+  if (Storage.exists(VOCAB_SENTENCE_PATH)) {
+    if (Storage.exists(bak.c_str())) Storage.remove(bak.c_str());
+    if (!Storage.rename(VOCAB_SENTENCE_PATH, bak.c_str())) return;
+  }
+  Storage.rename(tmp.c_str(), VOCAB_SENTENCE_PATH);
 }
 
-inline bool findVocabSentence(const std::string& table, const std::string& word, std::string& term,
-                              std::string& sentence) {
-  const std::string key = x4study::lowered(word) + "\t";
-  size_t pos = 0;
-  if (table.compare(0, key.size(), key) != 0) {
-    pos = table.find("\n" + key);
-    if (pos == std::string::npos) return false;
-    ++pos;
-  }
-  const size_t a = pos + key.size();
-  const size_t tab = table.find('\t', a);
-  const size_t nl = table.find('\n', a);
-  if (tab == std::string::npos || nl == std::string::npos || tab > nl) return false;
-  term = table.substr(a, tab - a);
-  sentence = table.substr(tab + 1, nl - tab - 1);
+// Splits a row into its three fields.
+inline bool parseVocabSentence(const std::string& line, std::string& word, std::string& term, std::string& sentence) {
+  const size_t a = line.find('\t');
+  if (a == std::string::npos) return false;
+  const size_t b = line.find('\t', a + 1);
+  if (b == std::string::npos) return false;
+  word = line.substr(0, a);
+  term = line.substr(a + 1, b - a - 1);
+  sentence = line.substr(b + 1);
   return true;
 }
 

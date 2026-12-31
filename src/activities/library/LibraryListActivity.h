@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "RecentBooksStore.h"
@@ -135,7 +136,8 @@ class LibraryListActivity final : public UiTabListActivity {
   void promptFinishGoal(const std::string& path, const std::string& title);
   // Path of a book row; empty for folder and genre-name rows.
   std::string bookPathFor(int entry);
-  std::unordered_map<std::string, int> progressCache;
+  // (path hash, percent), sorted by hash: 8 bytes a book, so a whole library fits.
+  std::vector<std::pair<uint32_t, int8_t>> progressCache;
   std::vector<std::string> winValues;
 
   // Data
