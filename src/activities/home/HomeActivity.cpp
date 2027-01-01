@@ -316,6 +316,16 @@ struct ZenixPickCacheItem { bool ok = false; std::string path; std::string title
 static ZenixPickCacheItem gZenixPickCache[2];
 static inline void invalidateZenixFavShelf() { gZenixFavShelfDirty = true; gZenixFavShelfCache.clear(); }
 
+static bool gHaloShowZenixDash = false;
+
+inline bool isHaloTheme() {
+  return SETTINGS.uiTheme == CrossPointSettings::UI_THEME::HALO;
+}
+
+inline bool isZenixOrHaloTheme() {
+  return SETTINGS.uiTheme == CrossPointSettings::UI_THEME::ZENIX || isHaloTheme();
+}
+
 void HomeActivity::onEnter() {
   gZenixFavShelfDirty = true;
   gZenixPickCacheDirty = true;
@@ -1215,7 +1225,6 @@ void drawZenixPillText(const GfxRenderer& renderer, const int fontId, const int 
 }
 
 // ---------------- HALO UNSC / Cyberpunk HUD Theme ----------------
-static bool gHaloShowZenixDash = false;
 
 static const uint8_t kHaloEmblem32x32[128] = {
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x01, 0x00,
@@ -1228,13 +1237,6 @@ static const uint8_t kHaloEmblem32x32[128] = {
   0x00, 0x0F, 0xF0, 0x00, 0x00, 0x07, 0xF0, 0x00, 0x00, 0x03, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00
 };
 
-inline bool isHaloTheme() {
-  return SETTINGS.uiTheme == CrossPointSettings::UI_THEME::HALO;
-}
-
-inline bool isZenixOrHaloTheme() {
-  return SETTINGS.uiTheme == CrossPointSettings::UI_THEME::ZENIX || isHaloTheme();
-}
 
 void drawHaloChamferRect(const GfxRenderer& renderer, const int x, const int y, const int w, const int h,
                          const int cut, const int thickness = 1, const bool black = true) {
