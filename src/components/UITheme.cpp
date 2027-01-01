@@ -48,6 +48,7 @@ void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
       break;
     case CrossPointSettings::UI_THEME::ZENIX:
     case CrossPointSettings::UI_THEME::HALO:
+    case CrossPointSettings::UI_THEME::DASHBOARD:
     case CrossPointSettings::UI_THEME::COVER_GRID:
     case CrossPointSettings::UI_THEME::LYRA: {
       // The cover home owns its screen-lifetime UI state; other screens retain Lyra styling.
