@@ -27,6 +27,8 @@
 #include "components/CatalogScreens.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
+#include "CrossPointSettings.h"
+#include "custom/x4pro_halo.h"
 #include "components/icons/customListIcons.h"
 #include "components/icons/listIcons.h"
 #include "components/icons/search32.h"
@@ -1823,6 +1825,7 @@ const char* LibraryListActivity::headerTitle() const {
   if (genreView() && selectedGenre >= 0 && selectedGenre < static_cast<int>(genreNames.size()))
     return genreNames[selectedGenre].c_str();
   if (folderView() && !folderTitle.empty()) return folderTitle.c_str();
+  if (!degraded && SETTINGS.uiTheme == CrossPointSettings::UI_THEME::HALO) return "Kho dữ liệu";
   return degraded ? tr(STR_LIBRARY_TITLE_UNSORTED) : tr(STR_LIBRARY);
 }
 
@@ -1860,6 +1863,10 @@ void LibraryListActivity::render(RenderLock&& lock) {
 }
 
 void LibraryListActivity::drawFooter() {
+  if (SETTINGS.uiTheme == CrossPointSettings::UI_THEME::HALO) {
+    const auto& m = UITheme::getInstance().getMetrics();
+    x4halo::frameChamfer(renderer, 2, m.topPadding + 1, renderer.getScreenWidth() - 4, m.headerHeight - 2, 14, 2);
+  }
   drawPositionReadout();
   drawHoldHelp();
 

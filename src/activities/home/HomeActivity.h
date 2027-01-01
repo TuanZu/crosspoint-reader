@@ -146,6 +146,9 @@ class HomeActivity final : public Activity {
   void renderHaloHome();
   void renderReadingBoard();
   void renderZenixStats();
+  void renderHaloStats();
+  void renderHaloVocab();
+  void renderHaloArsenal();
   void renderZenixVocab();
   void renderZenixFlashcard();
   void renderZenixRecentFav();
