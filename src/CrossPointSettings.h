@@ -32,10 +32,6 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     QUICK_RESUME = 6,
     TRANSPARENT_CUSTOM = 7,
     COVER_TRANSPARENT = 8,
-    FLIP_CLOCK = 9,
-    FLIP_CLOCK_FULL = 10,
-    ZENIX_LOCK = 11,
-    HALO_LOCK = 12,
     SLEEP_SCREEN_MODE_COUNT
   };
   enum SLEEP_SCREEN_COVER_MODE { FIT = 0, CROP = 1, SLEEP_SCREEN_COVER_MODE_COUNT };
@@ -201,20 +197,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   };
 
   // UI Theme
-  enum UI_THEME {
-    CLASSIC = 0,
-    LYRA = 1,
-    LYRA_3_COVERS = 2,
-    ROUNDEDRAFF = 3,
-    COVER_GRID = 4,
-    ZENIX = 5,
-    HALO = 6,
-    DASHBOARD = 7,
-    UI_THEME_COUNT
-  };
-  // Themes that share the Zenix home screen and its sub-views.
-  bool usesZenixHome() const { return uiTheme == ZENIX || uiTheme == HALO || uiTheme == DASHBOARD; }
-  static bool isFlipClock(uint8_t mode) { return mode == FLIP_CLOCK || mode == FLIP_CLOCK_FULL; }
+  enum UI_THEME { CLASSIC = 0, LYRA = 1, LYRA_3_COVERS = 2, ROUNDEDRAFF = 3, COVER_GRID = 4, ZENIX = 5, HALO = 6 };
 
   // Image rendering in EPUB reader. IMAGES_DISPLAY_BW lays images out like
   // IMAGES_DISPLAY but draws them as a B/W dither, so image pages skip the
@@ -251,7 +234,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   };
 
   // Sleep screen settings
-  uint8_t sleepScreen = ZENIX_LOCK;  // matches the default Zenix theme
+  uint8_t sleepScreen = COVER_CUSTOM;
   // Night mode: inverted output polarity, applied to every activity per
   // render by ActivityManager. The sleep screen opts out itself.
   uint8_t screenInverted = 0;

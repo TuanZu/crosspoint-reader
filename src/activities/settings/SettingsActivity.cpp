@@ -287,23 +287,6 @@ void SettingsActivity::activateIndex(const int index) {
   requestUpdate();
 }
 
-namespace {
-// The Zenix-family looks come with their own lock screen: switching to one selects
-// it, and switching away drops it. Choosing the same theme again changes nothing.
-void selectLockScreenForTheme(const uint8_t previousTheme) {
-  const uint8_t theme = SETTINGS.uiTheme;
-  if (theme == previousTheme) return;
-  uint8_t& sleep = SETTINGS.sleepScreen;
-  if (theme == CrossPointSettings::ZENIX || theme == CrossPointSettings::DASHBOARD) {
-    sleep = CrossPointSettings::ZENIX_LOCK;
-  } else if (theme == CrossPointSettings::HALO) {
-    sleep = CrossPointSettings::HALO_LOCK;
-  } else if (sleep == CrossPointSettings::ZENIX_LOCK || sleep == CrossPointSettings::HALO_LOCK) {
-    sleep = CrossPointSettings::COVER_CUSTOM;
-  }
-}
-}  // namespace
-
 void SettingsActivity::applyUiSettingChange(uint8_t CrossPointSettings::* valuePtr) {
   // Theme changes take effect immediately, on this screen — reload the theme
   // and re-derive the app's tokens so the very next repaint is in the new look.
@@ -346,9 +329,7 @@ void SettingsActivity::toggleSelectedSetting() {
     if (enumLabels.size() > 2) {
       const auto valuePtr = setting.valuePtr;
       auto onSelect = [this, valuePtr, sleepScreenChanged, quickResumeTimeoutChanged](int idx) {
-        const uint8_t previousTheme = SETTINGS.uiTheme;
         SETTINGS.*valuePtr = idx;
-        selectLockScreenForTheme(previousTheme);
         syncQuickResumeTimeoutForSleepScreen(sleepScreenChanged, quickResumeTimeoutChanged);
         SETTINGS.saveToFile();
         rebuildSettings();
@@ -356,13 +337,12 @@ void SettingsActivity::toggleSelectedSetting() {
       };
       if (valuePtr == &CrossPointSettings::uiTheme) {
         std::vector<std::string> themeLabels;
-        themeLabels.reserve(enumLabels.size() + 3);
+        themeLabels.reserve(enumLabels.size() + 2);
         for (const StrId id : enumLabels) {
           themeLabels.emplace_back(I18N.get(id));
         }
         themeLabels.emplace_back("Zenix");
         themeLabels.emplace_back("HALO");
-        themeLabels.emplace_back("Bảng đọc");
         optionPopup.show(setting.nameId, std::move(themeLabels), currentValue, std::move(onSelect));
       } else {
         optionPopup.show(setting.nameId, enumLabels.data(), static_cast<int>(enumLabels.size()), currentValue,
@@ -739,11 +719,10 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
 #if CROSSPOINT_DESSEN_APPS
   if (setting.action == SettingAction::HomeApp) {
     const std::string p = SETTINGS.customHomeApp;
-    if (p.empty()) return tr(STR_DEFAULT_VALUE);
+    if (p.empty()) return "Default";
     const size_t slash = p.find_last_of('/');  // ".../plugins/<name>/app.bin" -> <name>
     const size_t prev = slash == std::string::npos ? std::string::npos : p.find_last_of('/', slash - 1);
-    return (slash != std::string::npos && prev != std::string::npos) ? p.substr(prev + 1, slash - prev - 1)
-                                                                     : "Tùy chỉnh";
+    return (slash != std::string::npos && prev != std::string::npos) ? p.substr(prev + 1, slash - prev - 1) : "Custom";
   }
 #endif
   if (setting.type == SettingType::ENUM && setting.valuePtr != nullptr) {
@@ -755,9 +734,6 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
     }
     if (setting.valuePtr == &CrossPointSettings::uiTheme && value == CrossPointSettings::UI_THEME::HALO) {
       return "HALO";
-    }
-    if (setting.valuePtr == &CrossPointSettings::uiTheme && value == CrossPointSettings::UI_THEME::DASHBOARD) {
-      return "Bảng đọc";
     }
     const auto enumLabels = setting.enumLabels();
     if (value >= enumLabels.size()) return "";
