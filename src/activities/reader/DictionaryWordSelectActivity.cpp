@@ -10,6 +10,7 @@
 #include "DictionaryDefinitionActivity.h"
 #include "EpubReaderUtils.h"
 #include "components/UITheme.h"
+#include "custom/x4pro_runtime.h"
 #include "custom/x4pro_study.h"
 
 namespace {
@@ -63,6 +64,7 @@ void DictionaryWordSelectActivity::performLookup() {
 
   if (found) {
     const std::string term = x4study::trimTerm(lookupText);
+    X4ProRuntime::recordDictHistory(!headword.empty() ? headword : term);
     std::string sentence;
     if (page) {
       std::string pageText;

@@ -127,6 +127,9 @@ constexpr auto SLEEP_SCREEN_VALUES = [] {
   values[S::TRANSPARENT_CUSTOM] = StrId::STR_TRANSPARENT;
   values[S::COVER_TRANSPARENT] = StrId::STR_COVER_TRANSPARENT;
   values[S::FLIP_CLOCK] = StrId::STR_FLIP_CLOCK;
+  values[S::FLIP_CLOCK_FULL] = StrId::STR_FLIP_CLOCK_FULL;
+  values[S::ZENIX_LOCK] = StrId::STR_LOCK_ZENIX;
+  values[S::HALO_LOCK] = StrId::STR_LOCK_HALO;
   return values;
 }();
 

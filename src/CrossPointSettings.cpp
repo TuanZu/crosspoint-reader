@@ -75,6 +75,7 @@ uint8_t CrossPointSettings::sleepTimeoutEnumToMinutes(const uint8_t legacyValue)
 
 void CrossPointSettings::toJson(JsonDocument& doc) const {
   const CrossPointSettings& s = *this;
+  doc["zenixLockChoice"] = 1;
 
   auto visit = [&](const SettingInfo& info) {
     if (!info.key) return;
@@ -203,7 +204,11 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
       const uint8_t fieldDefault = s.*(info.valuePtr);  // struct-initializer default, read before we overwrite it
       uint8_t v = doc[info.key] | fieldDefault;
       if (info.type == SettingType::ENUM) {
-        v = clamp(v, (uint8_t)info.enumLabels().size(), fieldDefault);
+        // The themes added by this fork are appended by the popup, not listed in enumLabels().
+        const uint8_t count = info.valuePtr == &CrossPointSettings::uiTheme
+                                  ? static_cast<uint8_t>(UI_THEME_COUNT)
+                                  : static_cast<uint8_t>(info.enumLabels().size());
+        v = clamp(v, count, fieldDefault);
       } else if (info.type == SettingType::TOGGLE) {
         v = clamp(v, (uint8_t)2, fieldDefault);
       } else if (info.type == SettingType::VALUE) {
@@ -216,6 +221,16 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     }
   };
   forEachBaseSetting(visit);
+
+  // Before the lock screens became choices of their own, the Zenix and Halo themes
+  // always showed theirs. Keep that look for settings saved back then.
+  if (doc["zenixLockChoice"].isNull()) {
+    if (!isFlipClock(sleepScreen) && sleepScreen != QUICK_RESUME) {
+      if (uiTheme == ZENIX) sleepScreen = ZENIX_LOCK;
+      if (uiTheme == HALO) sleepScreen = HALO_LOCK;
+    }
+    needsResave = true;
+  }
 
   // Keep landscape swapping opt-in when loading older settings.
   if (doc["sideButtonFollowOrientation"].isNull()) {

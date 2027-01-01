@@ -2098,11 +2098,16 @@ struct FinishGoal {
   int startPct = 0;
 };
 
+inline bool& finishGoalLoaded() {
+  static bool loaded = false;
+  return loaded;
+}
+
 inline FinishGoal& finishGoal() {
   static FinishGoal goal;
-  static bool loaded = false;
-  if (!loaded) {
-    loaded = true;
+  if (!finishGoalLoaded()) {
+    finishGoalLoaded() = true;
+    goal = FinishGoal{};
     const std::string data = readSmallFileText(FINISH_GOAL_PATH, 1024);
     const size_t nl = data.find('\n');
     if (nl != std::string::npos) {
@@ -2314,6 +2319,9 @@ inline bool exportPersonalBackup(std::string& statusOut) {
   wrSection("SRS", readSmallFileText(VOCAB_SRS_PATH, VOCAB_SRS_MAX_BYTES));
   wrSection("UNFINISHED", readSmallFileText(UNFINISHED_PATH, 16384));
   wrSection("DICT_HISTORY", readSmallFileText(DICT_HISTORY_PATH, 8192));
+  wrSection("GOAL", readSmallFileText("/.crosspoint/finish_goal.txt", 1024));
+  // VOCAB_SENTENCE_PATH / VOCAB_SENTENCE_MAX_BYTES, declared above.
+  wrSection("SENTENCES", readSmallFileText(VOCAB_SENTENCE_PATH, VOCAB_SENTENCE_MAX_BYTES));
   if (!writeFileAtomic(BACKUP_PATH, reinterpret_cast<const uint8_t*>(backup.data()), backup.size())) {
     statusOut = "Không ghi được file sao lưu";
     return false;
@@ -2323,7 +2331,7 @@ inline bool exportPersonalBackup(std::string& statusOut) {
 }
 
 inline bool importPersonalBackup(std::string& statusOut) {
-  std::string data = readSmallFileText(BACKUP_PATH, 196608);
+  std::string data = readSmallFileText(BACKUP_PATH, 327680);
   if (data.empty()) {
     statusOut = "Không tìm thấy x4pro_backup.txt";
     return false;
@@ -2387,6 +2395,16 @@ inline bool importPersonalBackup(std::string& statusOut) {
   const std::string dh = extract("DICT_HISTORY");
   if (!dh.empty()) {
     writeSmallFileText(DICT_HISTORY_PATH, dh);
+  }
+  // An empty section (or an older backup without one) leaves the card's file alone.
+  const std::string goal = extract("GOAL");
+  if (goal.find_first_not_of('\n') != std::string::npos) {
+    writeSmallFileText(FINISH_GOAL_PATH, goal);
+    finishGoalLoaded() = false;
+  }
+  const std::string sentences = extract("SENTENCES");
+  if (sentences.find_first_not_of('\n') != std::string::npos) {
+    writeSmallFileText(VOCAB_SENTENCE_PATH, sentences);
   }
   statusOut = "Đã khôi phục dữ liệu cá nhân";
   return true;
@@ -2469,53 +2487,6 @@ inline void recordDictHistory(const std::string& rawWord) {
     Storage.rename(DICT_HISTORY_PATH, DICT_HISTORY_BAK_PATH);
   }
   Storage.rename(DICT_HISTORY_TMP_PATH, DICT_HISTORY_PATH);
-
-  // Mirror newly looked-up word into dedicated /.crosspoint/dict_history.jsonl (never truncates upstream
-  // /vocabulary.jsonl)
-  auto jsonEscape = [](const std::string& in) -> std::string {
-    std::string e;
-    e.reserve(in.size() + 4);
-    for (unsigned char c : in) {
-      if (c == '"' || c == '\\') {
-        e.push_back('\\');
-        e.push_back(static_cast<char>(c));
-      } else if (c < 0x20)
-        e.push_back(' ');
-      else
-        e.push_back(static_cast<char>(c));
-    }
-    return e;
-  };
-  const std::string needle = "\"word\":\"" + jsonEscape(word) + "\"";
-  std::string existing;
-  {
-    HalFile jf;
-    if (Storage.openFileForRead("X4P", "/.crosspoint/dict_history.jsonl", jf)) {
-      char chunk[256];
-      size_t total = 0;
-      while (total < 65536) {
-        const int n = jf.read(reinterpret_cast<uint8_t*>(chunk), sizeof(chunk));
-        if (n <= 0) break;
-        existing.append(chunk, static_cast<size_t>(n));
-        total += static_cast<size_t>(n);
-      }
-      jf.close();
-    }
-  }
-  if (existing.find(needle) == std::string::npos) {
-    std::string line = "{\"word\":\"" + jsonEscape(word) + "\",\"source\":\"zenix_dict_history\"}\n";
-    // Drop the oldest whole lines so the file stays under 16 KB.
-    while (!existing.empty() && existing.size() + line.size() > 16384) {
-      const size_t nl = existing.find('\n');
-      existing.erase(0, nl == std::string::npos ? existing.size() : nl + 1);
-    }
-    HalFile wf;
-    if (Storage.openFileForWrite("X4P", "/.crosspoint/dict_history.jsonl", wf)) {
-      if (!existing.empty()) wf.write(reinterpret_cast<const uint8_t*>(existing.data()), existing.size());
-      wf.write(reinterpret_cast<const uint8_t*>(line.data()), line.size());
-      wf.close();
-    }
-  }
 }
 
 inline void clearDictHistory() {

@@ -7,7 +7,7 @@ on:
         description: "Ngưỡng dung lượng an toàn tối đa (MB) — trần phân vùng app0/app1 chuẩn là 6.25 MB"
         required: false
         type: string
-        default: "7.50"
+        default: "6.20"
       custom_version:
         description: "Phiên bản ghi trong tên file .bin"
         required: false
@@ -55,18 +55,26 @@ jobs:
           }
           A=src/activities
           overlay src/CrossPointSettings.h src/CrossPointSettings.h
-          overlay src/custom/x4pro_runtime.h src/custom/x4pro_runtime.h
+          # Mọi file trong src/custom (kể cả file mới thêm sau này)
+          mkdir -p src/custom
           for cf in mine/src/custom/*; do
-            if [ -f "$cf" ]; then
-              mkdir -p src/custom
-              cp "$cf" "src/custom/$(basename "$cf")"
-              echo "OK  $cf -> src/custom/$(basename "$cf")"
-            fi
+            cp "$cf" "src/custom/$(basename "$cf")"
+            echo "OK  $cf -> src/custom/$(basename "$cf")"
           done
+          overlay src/CrossPointSettings.cpp src/CrossPointSettings.cpp
+          overlay $A/boot_sleep/BootActivity.cpp $A/boot_sleep/BootActivity.cpp
+          overlay src/main.cpp src/main.cpp
+          overlay src/SettingsList.cpp src/SettingsList.cpp
+          overlay lib/I18n/translations/english.yaml lib/I18n/translations/english.yaml
+          overlay $A/boot_sleep/SleepActivity.h $A/boot_sleep/SleepActivity.h
+          overlay $A/reader/DictionaryDefinitionActivity.h $A/reader/DictionaryDefinitionActivity.h
+          overlay $A/reader/DictionaryWordSelectActivity.cpp $A/reader/DictionaryWordSelectActivity.cpp
+          overlay $A/reader/EpubReaderActivity.h $A/reader/EpubReaderActivity.h
           overlay src/util/DictionaryRegistry.cpp src/util/DictionaryRegistry.cpp
           overlay src/vocabulary/VocabularyStore.cpp src/vocabulary/VocabularyStore.cpp
           overlay $A/home/HomeActivity.h $A/home/HomeActivity.h
           overlay src/components/UITheme.cpp src/components/UITheme.cpp
+          overlay src/components/themes/BaseTheme.cpp src/components/themes/BaseTheme.cpp
           overlay src/components/themes/lyra/LyraTheme.cpp src/components/themes/lyra/LyraTheme.cpp
           overlay src/activities/UiTabListActivity.h src/activities/UiTabListActivity.h
           overlay src/activities/UiTabListActivity.cpp src/activities/UiTabListActivity.cpp
@@ -75,14 +83,17 @@ jobs:
           overlay lib/EpdFont/builtinFonts/ubuntu_10_bold.h lib/EpdFont/builtinFonts/ubuntu_10_bold.h
           overlay lib/EpdFont/builtinFonts/ubuntu_12_regular.h lib/EpdFont/builtinFonts/ubuntu_12_regular.h
           overlay lib/EpdFont/builtinFonts/ubuntu_12_bold.h lib/EpdFont/builtinFonts/ubuntu_12_bold.h
+          overlay $A/settings/AboutActivity.cpp $A/settings/AboutActivity.cpp
+          overlay $A/settings/FontDownloadActivity.cpp $A/settings/FontDownloadActivity.cpp
+          overlay $A/settings/ButtonRemapActivity.cpp $A/settings/ButtonRemapActivity.cpp
           overlay $A/settings/SettingsActivity.cpp $A/settings/SettingsActivity.cpp
           overlay $A/home/HomeActivity.cpp $A/home/HomeActivity.cpp
           overlay $A/library/LibraryListActivity.h $A/library/LibraryListActivity.h
           overlay $A/library/LibraryListActivity.cpp $A/library/LibraryListActivity.cpp
-          overlay $A/boot_sleep/BootActivity.cpp $A/boot_sleep/BootActivity.cpp
           overlay $A/boot_sleep/SleepActivity.cpp $A/boot_sleep/SleepActivity.cpp
           overlay $A/reader/EpubReaderActivity.cpp $A/reader/EpubReaderActivity.cpp
           overlay $A/reader/DictionaryDefinitionActivity.cpp $A/reader/DictionaryDefinitionActivity.cpp
+          overlay lib/I18n/translations/vietnamese.yaml lib/I18n/translations/vietnamese.yaml
           overlay lib/LibraryIndex/LibraryBuilder.cpp lib/LibraryIndex/LibraryBuilder.cpp
           overlay lib/Epub/Epub/parsers/ChapterHtmlSlimParser.h lib/Epub/Epub/parsers/ChapterHtmlSlimParser.h
           overlay lib/Epub/Epub/parsers/ChapterHtmlSlimParser.cpp lib/Epub/Epub/parsers/ChapterHtmlSlimParser.cpp
@@ -96,15 +107,11 @@ jobs:
           grep -q "drawZenixSleepDashboardImpl" $A/boot_sleep/SleepActivity.cpp
           grep -q "UI_THEME::ZENIX" $A/settings/SettingsActivity.cpp
           grep -q "HALO = 6" src/CrossPointSettings.h
-          grep -q "UI_THEME::HALO" $A/settings/SettingsActivity.cpp
           grep -q "UI_THEME::HALO" src/components/UITheme.cpp
           grep -q "kHaloEmblem32x32" $A/home/HomeActivity.cpp
-          grep -q "UI_THEME::HALO" $A/boot_sleep/SleepActivity.cpp
-          grep -q "drawHaloTrackedText" src/activities/home/HomeActivity.cpp
-          grep -q "halo-sleep-1.bmp" $A/boot_sleep/SleepActivity.cpp
           grep -q "kHaloEmblemLarge148x220" $A/boot_sleep/BootActivity.cpp
-          grep -q "FolderIcon" $A/home/HomeActivity.cpp
-          grep -q "kHaloSleepEmblem200x96" $A/boot_sleep/SleepActivity.cpp
+          grep -q "renderReadingBoard" $A/home/HomeActivity.cpp
+          grep -q "drawFlipClockFull" $A/boot_sleep/SleepActivity.cpp
           grep -q "appendWordToReadingTsv" $A/reader/DictionaryDefinitionActivity.cpp
           grep -q collectValidStems src/util/DictionaryRegistry.cpp
           grep -q "weather_cfg.txt" lib/LibraryIndex/LibraryBuilder.cpp
@@ -115,6 +122,9 @@ jobs:
           grep -q "cyclePomodoro" $A/home/HomeActivity.cpp
           grep -q "dark_sched.cfg" src/custom/x4pro_runtime.h
           grep -q "gX4ProStatusBarHidden" $A/reader/EpubReaderActivity.cpp
+          grep -q "paddingBottom + 0 +" src/components/themes/BaseTheme.cpp
+          grep -q "const int adjStatusLane = statusLane;" $A/reader/EpubReaderActivity.cpp
+          grep -q "currentPageNextY + contentHeight > viewportHeight" lib/Epub/Epub/parsers/ChapterHtmlSlimParser.cpp
           grep -q '"WAKE"' $A/home/HomeActivity.cpp
           grep -q "estWpm" $A/home/HomeActivity.cpp
           grep -q "darkSchedEnabled" $A/reader/EpubReaderActivity.cpp
@@ -231,7 +241,7 @@ jobs:
 
       - name: Verify binary safety, checksum & size limit
         env:
-          MAX_MB: ${{ inputs.max_firmware_mb || '7.50' }}
+          MAX_MB: ${{ inputs.max_firmware_mb || '6.20' }}
           CUSTOM_VERSION: ${{ inputs.custom_version || '2.1.0-personal-v122' }}
         run: |
           python3 - << 'PY'

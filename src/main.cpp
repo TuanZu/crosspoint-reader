@@ -645,7 +645,7 @@ void enterDeepSleep(bool fromTimeout = false) {
 #endif
 
   // Flip clock: stay in light sleep and redraw each minute until the power button.
-  if (!isQuickResumeSleep && SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::FLIP_CLOCK) {
+  if (!isQuickResumeSleep && CrossPointSettings::isFlipClock(SETTINGS.sleepScreen)) {
     wakeOnHeldButton = runFlipClockTicker(renderer, gpio);
   }
 
