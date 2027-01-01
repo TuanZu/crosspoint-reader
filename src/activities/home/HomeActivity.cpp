@@ -37,12 +37,8 @@
 #include "RecentBooksStore.h"
 #include "WifiCredentialStore.h"
 #include "components/UITheme.h"
-#include "components/icons/blocks.h"
 #include "components/icons/book.h"
-#include "components/icons/folder.h"
-#include "components/icons/library.h"
-#include "components/icons/settings2.h"
-#include "components/icons/transfer.h"
+#include "custom/x4pro_halo.h"
 #include "custom/x4pro_runtime.h"
 #include "custom/x4pro_study.h"
 #include "fontIds.h"
@@ -315,11 +311,14 @@ bool HomeActivity::loadRecentCovers(int coverHeight) {
   return gridChanged;
 }
 
-// Halo shows its own menu until "Trang chủ" opens the Zenix dashboard.
-static bool gHaloShowZenixDash = false;
 static bool isHaloTheme() { return SETTINGS.uiTheme == CrossPointSettings::UI_THEME::HALO; }
-static bool isHaloMenu() { return isHaloTheme() && !gHaloShowZenixDash; }
 static bool isDashTheme() { return SETTINGS.uiTheme == CrossPointSettings::UI_THEME::DASHBOARD; }
+
+// Halo home: artwork, mission card, shield bar (daily goal), then the menu.
+static constexpr int kHaloHeaderH = 54, kHaloHeroH = 396;
+static constexpr int kHaloCardY = 342, kHaloCardH = 102;
+static constexpr int kHaloShieldY = 450, kHaloShieldH = 54;
+static constexpr int kHaloMenuY = 506, kHaloRowH = 50;
 
 // "Bảng đọc" layout: big cover on the left, reading figures on the right.
 static constexpr int kDashCoverX = 16, kDashCoverY = 60, kDashCoverW = 300, kDashCoverH = 450;
@@ -400,7 +399,6 @@ void HomeActivity::onEnter() {
   if (!coverGridUi && SETTINGS.usesZenixHome()) {
     resolveGridCoverPaths();
   }
-  gHaloShowZenixDash = false;
   zenixView = ZenixView::Dashboard;
   zenixMoreOpen = false;
   gZenixMinutesLeft = (isZenixTheme && hasContinueReading && !recentBooks.empty())
@@ -600,10 +598,8 @@ void HomeActivity::loop() {
     // ActivityManager skips the Home key on Home, so the Zenix sub-views
     // (Vocab, Stats, ...) and popups must handle it here.
     if (mappedInput.wasHomeGesture()) {
-      if (zenixView != ZenixView::Dashboard || zenixMoreOpen || gZenixDictHistOpen || gZenixBookMenuOpen ||
-          gHaloShowZenixDash) {
+      if (zenixView != ZenixView::Dashboard || zenixMoreOpen || gZenixDictHistOpen || gZenixBookMenuOpen) {
         zenixView = ZenixView::Dashboard;
-        gHaloShowZenixDash = false;
         zenixMoreOpen = false;
         gZenixDictHistOpen = false;
         gZenixBookMenuOpen = false;
@@ -665,9 +661,9 @@ void HomeActivity::loop() {
         int targetIdx = -1;
         std::string favPath, favTitle;
         const ZenixHomeLayout lay = zenixHomeLayout();
-        if (isHaloMenu() || isDashTheme()) {
-          const bool onBook =
-              isHaloMenu() ? (ty >= 366 && ty < 438) : (ty >= kDashCoverY && ty < kDashCoverY + kDashCoverH);
+        if (isHaloTheme() || isDashTheme()) {
+          const bool onBook = isHaloTheme() ? (ty >= kHaloCardY && ty < kHaloCardY + kHaloCardH)
+                                            : (ty >= kDashCoverY && ty < kDashCoverY + kDashCoverH);
           if (onBook && hasContinueReading && !recentBooks.empty()) targetIdx = 0;
         } else if (ty >= 96 && ty < 96 + lay.heroH && hasContinueReading && !recentBooks.empty()) {
           targetIdx = 0;
@@ -1035,10 +1031,10 @@ void HomeActivity::render(RenderLock&&) {
     } else if (zenixMoreOpen && (zenixView == ZenixView::Dashboard || zenixView == ZenixView::Vocab)) {
       gZenixTargetMode = 1;
       for (int i = 0; i < 10; ++i) addTarget(pageWidth - 350 + 6, pageHeight - 66 - 546 + 12 + i * 52 + 1, 324, 50);
-    } else if (zenixView == ZenixView::Dashboard && !gZenixDictHistOpen && isHaloMenu()) {
+    } else if (zenixView == ZenixView::Dashboard && !gZenixDictHistOpen && isHaloTheme()) {
       gZenixTargetMode = 0;
-      if (hasContinueReading && !recentBooks.empty()) addTarget(14, 366, pageWidth - 28, 72);
-      for (int i = 0; i < 5; ++i) addTarget(8, 456 + i * 64 + 2, pageWidth - 16, 60);
+      if (hasContinueReading && !recentBooks.empty()) addTarget(14, kHaloCardY, pageWidth - 28, kHaloCardH);
+      for (int i = 0; i < 5; ++i) addTarget(8, kHaloMenuY + i * kHaloRowH + 1, pageWidth - 16, kHaloRowH - 2);
     } else if (zenixView == ZenixView::Dashboard && !gZenixDictHistOpen && isDashTheme()) {
       gZenixTargetMode = 0;
       if (hasContinueReading && !recentBooks.empty()) {
@@ -1093,7 +1089,7 @@ void HomeActivity::render(RenderLock&&) {
       recentsLoading = true;
       loadRecentCovers(196);
     }
-    if (zenixView == ZenixView::Dashboard && !clockTick && !zenixMoreOpen && !isHaloMenu()) {
+    if (zenixView == ZenixView::Dashboard && !clockTick && !zenixMoreOpen && !isHaloTheme()) {
       // The hero and "NÊN ĐỌC" covers need thumbnails of their own size (frame height minus the
       // 1px border). Suggested books may never have been opened, so they have none at all yet.
       bool generated = false;
@@ -1292,35 +1288,6 @@ static const uint8_t kHaloEmblem32x32[128] = {
     0x80, 0x00, 0xF8, 0x0F, 0x00, 0x00, 0x7F, 0xFF, 0x00, 0x00, 0x7F, 0xFE, 0x00, 0x00, 0x1F, 0xF8, 0x00, 0x00, 0x0F,
     0xF0, 0x00, 0x00, 0x07, 0xF0, 0x00, 0x00, 0x03, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00};
 
-void drawHaloChamferRect(const GfxRenderer& renderer, const int x, const int y, const int w, const int h, const int cut,
-                         const int thickness = 1, const bool black = true) {
-  const int c = std::max(0, std::min(cut, std::min(w, h) / 3));
-  for (int t = 0; t < thickness; ++t) {
-    const int x0 = x + t, y0 = y + t, x1 = x + w - 1 - t, y1 = y + h - 1 - t;
-    renderer.drawLine(x0 + c, y0, x1 - c, y0, black);
-    renderer.drawLine(x0 + c, y1, x1 - c, y1, black);
-    renderer.drawLine(x0, y0 + c, x0, y1 - c, black);
-    renderer.drawLine(x1, y0 + c, x1, y1 - c, black);
-    renderer.drawLine(x0, y0 + c, x0 + c, y0, black);
-    renderer.drawLine(x1 - c, y0, x1, y0 + c, black);
-    renderer.drawLine(x0, y1 - c, x0 + c, y1, black);
-    renderer.drawLine(x1 - c, y1, x1, y1 - c, black);
-  }
-}
-
-void fillHaloChamferRect(const GfxRenderer& renderer, const int x, const int y, const int w, const int h, const int cut,
-                         const bool black = true) {
-  const int c = std::max(0, std::min(cut, std::min(w, h) / 3));
-  for (int row = 0; row < h; ++row) {
-    int inset = 0;
-    if (row < c)
-      inset = c - row;
-    else if (row >= h - c)
-      inset = c - (h - 1 - row);
-    renderer.fillRect(x + inset, y + row, std::max(0, w - 2 * inset), 1, black);
-  }
-}
-
 void drawHaloEmblem24(const GfxRenderer& renderer, const int x, const int y, const bool whiteInk = true) {
   for (int row = 0; row < 24; ++row) {
     const int sr = row * 32 / 24;
@@ -1350,114 +1317,10 @@ void drawHaloBattery(const GfxRenderer& renderer, const int rightX, const int to
   renderer.fillRect(iconX + 2, iconY + 2, fillW, iconH - 4, inkBlack);
 }
 
-// Cyberpunk / HALO tactical vector icons (24x24)
+// Chevron that ends a menu row
 void drawHaloChevron(const GfxRenderer& renderer, const int cx, const int cy, const int size, const bool black = true) {
   renderer.drawLine(cx - size / 2, cy - size, cx + size / 2, cy, black);
   renderer.drawLine(cx + size / 2, cy, cx - size / 2, cy + size, black);
-}
-
-void drawHaloTrackedText(const GfxRenderer& renderer, const int fontId, const int x, const int y, const char* text,
-                         const int trackingPx, const bool black = true,
-                         const EpdFontFamily::Style style = EpdFontFamily::BOLD) {
-  if (!text || !text[0]) return;
-  if (trackingPx <= 0) {
-    renderer.drawText(fontId, x, y, text, black, style);
-    return;
-  }
-  int penX = x;
-  char ch[5];
-  const char* p = text;
-  while (*p) {
-    const unsigned char c = static_cast<unsigned char>(*p);
-    int len = 1;
-    if ((c & 0xE0) == 0xC0)
-      len = 2;
-    else if ((c & 0xF0) == 0xE0)
-      len = 3;
-    else if ((c & 0xF8) == 0xF0)
-      len = 4;
-    for (int i = 0; i < len && p[i]; ++i) ch[i] = p[i];
-    ch[len] = '\0';
-    int adv = renderer.getTextWidth(fontId, ch, style);
-    if (len == 1 && ch[0] == ' ')
-      adv = std::max(8, adv);
-    else
-      renderer.drawText(fontId, penX, y, ch, black, style);
-    penX += adv + trackingPx;
-    p += len;
-  }
-}
-
-int measureHaloTrackedText(const GfxRenderer& renderer, const int fontId, const char* text, const int trackingPx,
-                           const EpdFontFamily::Style style = EpdFontFamily::BOLD) {
-  if (!text || !text[0]) return 0;
-  if (trackingPx <= 0) return renderer.getTextWidth(fontId, text, style);
-  int total = 0;
-  int count = 0;
-  char ch[5];
-  const char* p = text;
-  while (*p) {
-    const unsigned char c = static_cast<unsigned char>(*p);
-    int len = 1;
-    if ((c & 0xE0) == 0xC0)
-      len = 2;
-    else if ((c & 0xF0) == 0xE0)
-      len = 3;
-    else if ((c & 0xF8) == 0xF0)
-      len = 4;
-    for (int i = 0; i < len && p[i]; ++i) ch[i] = p[i];
-    ch[len] = '\0';
-    int adv = renderer.getTextWidth(fontId, ch, style);
-    if (len == 1 && ch[0] == ' ') adv = std::max(8, adv);
-    total += adv;
-    ++count;
-    p += len;
-  }
-  return total + (count > 1 ? (count - 1) * trackingPx : 0);
-}
-
-void drawHaloMenuIcon(const GfxRenderer& renderer, const int idx, const int x, const int y) {
-  if (idx == 0) {
-    // Trang chu: chamfered diamond holo-node
-    drawHaloChamferRect(renderer, x + 2, y + 2, 20, 20, 6, 2, true);
-    renderer.fillRect(x + 9, y + 9, 6, 6, true);
-    renderer.drawLine(x + 12, y, x + 12, y + 4, true);
-    renderer.drawLine(x + 12, y + 20, x + 12, y + 24, true);
-  } else if (idx == 1) {
-    // Thu vien: 3 stacked data-slates (cyberpunk archive)
-    renderer.drawRect(x + 1, y + 3, 6, 18, true);
-    renderer.drawRect(x + 9, y + 1, 6, 20, true);
-    renderer.fillRect(x + 11, y + 4, 2, 4, true);
-    renderer.drawLine(x + 17, y + 4, x + 22, y + 21, true);
-    renderer.drawLine(x + 19, y + 3, x + 24, y + 20, true);
-    renderer.drawLine(x + 17, y + 4, x + 19, y + 3, true);
-    renderer.drawLine(x + 22, y + 21, x + 24, y + 20, true);
-  } else if (idx == 2) {
-    // Tu vung: neural chip matrix (4 chamfered nodes)
-    drawHaloChamferRect(renderer, x + 1, y + 1, 9, 9, 2, 1, true);
-    drawHaloChamferRect(renderer, x + 14, y + 1, 9, 9, 2, 1, true);
-    drawHaloChamferRect(renderer, x + 1, y + 14, 9, 9, 2, 1, true);
-    fillHaloChamferRect(renderer, x + 14, y + 14, 9, 9, 2, true);
-    renderer.drawLine(x + 10, y + 5, x + 14, y + 5, true);
-    renderer.drawLine(x + 5, y + 10, x + 5, y + 14, true);
-    renderer.drawLine(x + 10, y + 18, x + 14, y + 18, true);
-  } else if (idx == 3) {
-    // Thong ke: tactical pulse / telemetry bars
-    renderer.drawLine(x, y + 21, x + 24, y + 21, true);
-    renderer.fillRect(x + 2, y + 13, 5, 8, true);
-    renderer.fillRect(x + 9, y + 7, 5, 14, true);
-    renderer.drawRect(x + 16, y + 2, 6, 19, true);
-    renderer.fillRect(x + 18, y + 4, 2, 15, true);
-  } else {
-    // Them: dual HUD sliders with chamfered nodes
-    renderer.drawLine(x + 1, y + 7, x + 23, y + 7, true);
-    renderer.drawLine(x + 1, y + 8, x + 23, y + 8, true);
-    fillHaloChamferRect(renderer, x + 5, y + 3, 8, 9, 2, true);
-    renderer.drawLine(x + 1, y + 17, x + 23, y + 17, true);
-    renderer.drawLine(x + 1, y + 18, x + 23, y + 18, true);
-    renderer.fillRect(x + 12, y + 13, 8, 9, false);
-    drawHaloChamferRect(renderer, x + 12, y + 13, 8, 9, 2, 2, true);
-  }
 }
 
 void drawZenixBattery(const GfxRenderer& renderer, const int rightX, const int topY, const uint8_t pct) {
@@ -1910,8 +1773,18 @@ void HomeActivity::renderZenixBottomBar() const {
     const int cx = tx + tabW / 2;
     const bool active = (i == 3 && zenixMoreOpen) || (i == 2 && zenixView == ZenixView::Vocab);
 
-    if (active) {
+    if (active && isHaloTheme()) {
+      x4halo::frameChamfer(renderer, tx + 8, barY + 2, tabW - 16, barH - 4, 10, 2);
+    } else if (active) {
       renderer.drawRoundedRect(tx + 8, barY + 3, tabW - 16, barH - 6, 2, 10, true);
+    }
+    if (isHaloTheme()) {
+      static constexpr x4halo::Icon kTabs[4] = {x4halo::ICON_LIBRARY, x4halo::ICON_STATS, x4halo::ICON_VOCAB,
+                                                x4halo::ICON_MORE};
+      x4halo::drawIcon(renderer, kTabs[i], cx - 16, barY + 4);
+      const int labelW = renderer.getTextWidth(SMALL_FONT_ID, labels[i]);
+      renderer.drawText(SMALL_FONT_ID, cx - labelW / 2, barY + barH - lblH - 2, labels[i], true);
+      continue;
     }
 
     const int iconX = cx - 15;
@@ -2079,134 +1952,177 @@ static void drawZenixHugeClock(const GfxRenderer& renderer, const int x, const i
   }
 }
 
+// Black top bar of the Halo screens. Returns nothing; the caller draws its title on it.
+static void drawHaloHeaderBar(const GfxRenderer& renderer) {
+  const int w = renderer.getScreenWidth();
+  renderer.fillRect(0, 0, w, kHaloHeaderH - 2, true);
+  renderer.fillRect(0, kHaloHeaderH - 2, w, 1, false);
+  renderer.fillRect(0, kHaloHeaderH - 1, w, 1, true);
+  drawHaloBattery(renderer, w - 14, (kHaloHeaderH - zenixLineH(renderer, UI_10_FONT_ID)) / 2,
+                  powerManager.getBatteryPercentage(), false);
+}
+
+// Title bar of the Zenix sub-pages; Halo gets its own HUD version.
+static void drawZenixSubHeader(const GfxRenderer& renderer, const char* title, const char* hudTag) {
+  const int w = renderer.getScreenWidth();
+  if (!isHaloTheme()) {
+    char buf[64];
+    snprintf(buf, sizeof(buf), "<  %s", title);
+    renderer.drawText(UI_12_FONT_ID, 16, 14, buf, true, EpdFontFamily::BOLD);
+    drawZenixBattery(renderer, w - 16, 16, powerManager.getBatteryPercentage());
+    renderer.drawLine(0, 52, w, 52, true);
+    return;
+  }
+  drawHaloHeaderBar(renderer);
+  for (int t = 0; t < 3; ++t) {
+    renderer.drawLine(24 + t, 17, 15 + t, 26, false);
+    renderer.drawLine(15 + t, 26, 24 + t, 35, false);
+  }
+  renderer.drawText(UI_12_FONT_ID, 40, (kHaloHeaderH - zenixLineH(renderer, UI_12_FONT_ID)) / 2, title, false,
+                    EpdFontFamily::BOLD);
+  const int tagX = w - 96 - x4halo::textWidth(hudTag);
+  if (tagX > 40 + renderer.getTextWidth(UI_12_FONT_ID, title, EpdFontFamily::BOLD) + 14) {
+    x4halo::drawText(renderer, tagX, 20, hudTag, false);
+  }
+}
+
+void HomeActivity::renderHaloHome() {
+  const int w = renderer.getScreenWidth();
+  const int h = renderer.getScreenHeight();
+  X4ProRuntime::loadStats();
+  X4ProRuntime::rollDayIfNeeded(X4ProRuntime::currentEpochDay());
+  const auto& st = X4ProRuntime::state();
+  const x4halo::Rank rank = x4halo::rankFor(st.totalMinutes);
+
+  // 1) Header: emblem, UNSC, reading rank, battery
+  drawHaloHeaderBar(renderer);
+  drawHaloEmblem24(renderer, 12, 14, true);
+  renderer.fillRect(44, 15, 1, 22, false);
+  x4halo::drawText(renderer, 54, 14, "UNSC", false, true);
+  const int rankX = 54 + x4halo::textWidth("UNSC", true) + 22;
+  x4halo::drawInsignia(renderer, rankX, 14, rank.level, false);
+  x4halo::drawText(renderer, rankX + 32, 20, rank.name, false);
+
+  // 2) Artwork from the SD card, with a tactical grid when there is none
+  constexpr int kHeroBottom = kHaloHeaderH + kHaloHeroH;
+  if (!x4halo::drawDitheredBmp(renderer, "/.crosspoint/themes/halo/home-hero.bmp", 0, kHaloHeaderH, w, kHaloHeroH) &&
+      !x4halo::drawDitheredBmp(renderer, "/themes/halo/home-hero.bmp", 0, kHaloHeaderH, w, kHaloHeroH)) {
+    for (int gx = 40; gx < w; gx += 40) renderer.drawLine(gx, kHaloHeaderH, gx, kHeroBottom, true);
+    for (int gy = kHaloHeaderH + 40; gy < kHeroBottom; gy += 40) renderer.drawLine(0, gy, w, gy, true);
+    x4halo::fillChamfer(renderer, 60, 178, w - 120, 110, 14, false);
+    x4halo::frameChamfer(renderer, 60, 178, w - 120, 110, 14, 2);
+    x4halo::drawText(renderer, (w - x4halo::textWidth("HALO", true)) / 2, 196, "HALO", true, true);
+    renderer.drawCenteredText(SMALL_FONT_ID, 238, "Chép home-hero.bmp vào", true);
+    renderer.drawCenteredText(SMALL_FONT_ID, 258, "/.crosspoint/themes/halo/", true);
+  }
+
+  // 3) Clock and date plates
+  char clock[16] = "--:--";
+  char date[40] = "Chưa đặt giờ";
+  const time_t nowSec = X4ProRuntime::wallClockNow();
+  if (X4ProRuntime::isRtcValid(nowSec)) {
+    struct tm lt{};
+    localtime_r(&nowSec, &lt);
+    snprintf(clock, sizeof(clock), "%02d:%02d", lt.tm_hour, lt.tm_min);
+    static const char* kDays[7] = {"Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"};
+    snprintf(date, sizeof(date), "%s, %02d/%02d/%04d", kDays[lt.tm_wday % 7], lt.tm_mday, lt.tm_mon + 1,
+             lt.tm_year + 1900);
+    gZenixShownMinute = nowSec / 60;
+  }
+  const int clockW = x4halo::textWidth(clock, true, 2) + 28;
+  x4halo::fillChamfer(renderer, 14, kHaloHeaderH + 12, clockW, 48, 10);
+  x4halo::drawText(renderer, 28, kHaloHeaderH + 23, clock, false, true, 2);
+  const int dateW = renderer.getTextWidth(SMALL_FONT_ID, date, EpdFontFamily::BOLD) + 24;
+  x4halo::fillChamfer(renderer, 14, kHaloHeaderH + 66, dateW, 26, 6);
+  drawZenixPillText(renderer, SMALL_FONT_ID, 14, kHaloHeaderH + 66, dateW, 26, date, false, EpdFontFamily::BOLD);
+
+  // 4) Mission card: the book being read
+  const int cardX = 14, cardW = w - 28;
+  x4halo::fillChamfer(renderer, cardX, kHaloCardY, cardW, kHaloCardH, 14, false);
+  x4halo::frameChamfer(renderer, cardX, kHaloCardY, cardW, kHaloCardH, 14, 2);
+  const int tabW = x4halo::textWidth("MISSION") + 24;
+  x4halo::fillChamfer(renderer, cardX + 14, kHaloCardY + 8, tabW, 23, 5);
+  x4halo::drawText(renderer, cardX + 26, kHaloCardY + 13, "MISSION", false);
+  const int titleY = kHaloCardY + 38;
+  if (hasContinueReading && !recentBooks.empty()) {
+    const int pct = std::clamp(continueReadingProgress, 0, 100);
+    char pctText[8];
+    snprintf(pctText, sizeof(pctText), "%d%%", pct);
+    x4halo::drawText(renderer, cardX + cardW - 16 - x4halo::textWidth(pctText), kHaloCardY + 13, pctText);
+    const std::string title =
+        renderer.truncatedText(UI_12_FONT_ID, recentBooks[0].title.c_str(), cardW - 32, EpdFontFamily::BOLD);
+    renderer.drawText(UI_12_FONT_ID, cardX + 16, titleY, title.c_str(), true, EpdFontFamily::BOLD);
+    char left[32] = "";
+    if (pct >= 100) {
+      snprintf(left, sizeof(left), "Hoàn thành");
+    } else if (gZenixMinutesLeft >= 60) {
+      snprintf(left, sizeof(left), "còn %dh%02d", gZenixMinutesLeft / 60, gZenixMinutesLeft % 60);
+    } else if (gZenixMinutesLeft > 0) {
+      snprintf(left, sizeof(left), "còn %d phút", gZenixMinutesLeft);
+    }
+    const int leftW = left[0] ? renderer.getTextWidth(SMALL_FONT_ID, left) + 12 : 0;
+    x4halo::segmentBar(renderer, cardX + 16, kHaloCardY + 76, cardW - 32 - leftW, 12, 20, pct * 20 / 100);
+    if (left[0]) {
+      renderer.drawText(SMALL_FONT_ID, cardX + cardW - 16 - leftW + 12,
+                        kHaloCardY + 82 - zenixLineH(renderer, SMALL_FONT_ID) / 2, left, true);
+    }
+  } else {
+    renderer.drawText(UI_12_FONT_ID, cardX + 16, titleY, "Chưa có nhiệm vụ", true, EpdFontFamily::BOLD);
+    renderer.drawText(UI_10_FONT_ID, cardX + 16, titleY + 34, "Mở Thư viện để chọn sách", true);
+  }
+
+  // 5) Shields: today's reading against the daily goal
+  const uint32_t goal = std::max<uint32_t>(1, st.dailyGoalMinutes);
+  const bool full = st.todayMinutes >= goal;
+  x4halo::drawText(renderer, 16, kHaloShieldY + 7, full ? "SHIELDS FULL" : "SHIELDS");
+  char goalText[40];
+  snprintf(goalText, sizeof(goalText), "%lu/%lu phút  ·  %lu ngày liên tiếp",
+           static_cast<unsigned long>(st.todayMinutes), static_cast<unsigned long>(goal),
+           static_cast<unsigned long>(X4ProRuntime::currentStreak()));
+  renderer.drawText(SMALL_FONT_ID, w - 16 - renderer.getTextWidth(SMALL_FONT_ID, goalText), kHaloShieldY + 4, goalText,
+                    true);
+  x4halo::segmentBar(renderer, 16, kHaloShieldY + 28, w - 32, 18, 10,
+                     static_cast<int>(std::min<uint32_t>(10, st.todayMinutes * 10 / goal)));
+
+  // 6) Menu
+  static const char* kLabels[5] = {"Đọc tiếp", "Thư viện", "Từ vựng", "Thống kê", "Thêm"};
+  renderer.fillRect(0, kHaloMenuY - 2, w, 2, true);
+  for (int i = 0; i < 5; ++i) {
+    const int ry = kHaloMenuY + i * kHaloRowH;
+    x4halo::drawIcon(renderer, i, 20, ry + (kHaloRowH - 32) / 2);
+    renderer.drawText(UI_12_FONT_ID, 68, ry + (kHaloRowH - zenixLineH(renderer, UI_12_FONT_ID)) / 2, kLabels[i], true,
+                      EpdFontFamily::BOLD);
+    drawHaloChevron(renderer, w - 26, ry + kHaloRowH / 2, 6, true);
+    if (i < 4) renderer.drawLine(68, ry + kHaloRowH - 1, w - 20, ry + kHaloRowH - 1, true);
+  }
+
+  // 7) Footer: distance to the next rank, and the weather if enabled
+  const int fy = h - 38;
+  renderer.drawLine(16, fy, w - 16, fy, true);
+  char next[64];
+  if (rank.nextMinutes > st.totalMinutes) {
+    const uint32_t left = rank.nextMinutes - st.totalMinutes;
+    snprintf(next, sizeof(next), "Còn %luh%02lu đọc để lên %s", static_cast<unsigned long>(left / 60),
+             static_cast<unsigned long>(left % 60), rank.nextName);
+  } else {
+    snprintf(next, sizeof(next), "Quân hàm cao nhất: %s", rank.name);
+  }
+  renderer.drawText(SMALL_FONT_ID, 16, fy + 6, next, true);
+  X4ProRuntime::CachedWeather weather;
+  if (st.homeWeather && X4ProRuntime::loadCachedWeather(weather) && weather.valid && weather.temp[0] != '\0') {
+    renderer.drawText(SMALL_FONT_ID, w - 16 - renderer.getTextWidth(SMALL_FONT_ID, weather.temp), fy + 6, weather.temp,
+                      true);
+  }
+}
+
 void HomeActivity::renderZenixDashboard() {
   X4ProRuntime::loadConfigs();
   if (isDashTheme()) {
     renderReadingBoard();
     return;
   }
-  if (isHaloMenu()) {
-    const int hw = renderer.getScreenWidth();
-    const int hh = renderer.getScreenHeight();
-    constexpr int kHeaderH = 54;
-    constexpr int kHeroH = 396;
-    constexpr int kHeroBottom = kHeaderH + kHeroH;  // 450
-
-    // 1) Top UNSC Black Header Bar (exact theme.json + image_f99124.png)
-    renderer.fillRect(0, 0, hw, kHeaderH, true);
-    renderer.fillRect(0, kHeaderH - 1, hw, 1, false);
-    drawHaloEmblem24(renderer, 16, 15, true);
-    renderer.fillRect(50, 16, 1, 22, false);
-    const int unscY = (kHeaderH - zenixLineH(renderer, UI_12_FONT_ID)) / 2;
-    drawHaloTrackedText(renderer, UI_12_FONT_ID, 62, unscY, "UNSC", 2, false, EpdFontFamily::BOLD);
-    drawHaloBattery(renderer, hw - 16, (kHeaderH - zenixLineH(renderer, UI_10_FONT_ID)) / 2,
-                    powerManager.getBatteryPercentage(), false);
-
-    // 2) Hero Spartan Artwork loaded from SD card (fallback tactical grid if missing)
-    bool heroDrawn = false;
-    static const char* kHeroPaths[] = {
-        "/.crosspoint/themes/halo/home-hero.bmp",
-        "/themes/halo/home-hero.bmp",
-    };
-    for (int pi = 0; pi < 2 && !heroDrawn; ++pi) {
-      if (!Storage.exists(kHeroPaths[pi])) continue;
-      HalFile hf;
-      if (!Storage.openFileForRead("HOME", kHeroPaths[pi], hf)) continue;
-      Bitmap bmp(hf);
-      if (bmp.parseHeaders() == BmpReaderError::Ok) {
-        renderer.drawBitmap(bmp, 0, kHeaderH, hw, kHeroH);
-        heroDrawn = true;
-      }
-      hf.close();
-    }
-    if (!heroDrawn) {
-      renderer.fillRect(0, kHeaderH, hw, kHeroH, false);
-      for (int gx = 40; gx < hw; gx += 40) renderer.drawLine(gx, kHeaderH, gx, kHeroBottom, true);
-      for (int gy = kHeaderH + 40; gy < kHeroBottom; gy += 40) renderer.drawLine(0, gy, hw, gy, true);
-      drawHaloChamferRect(renderer, 20, kHeaderH + 20, hw - 40, kHeroH - 40, 16, 2, true);
-      renderer.drawCenteredText(UI_12_FONT_ID, kHeaderH + 176, "HALO // UNSC", true, EpdFontFamily::BOLD);
-      renderer.drawCenteredText(SMALL_FONT_ID, kHeaderH + 204, "Chep home-hero.bmp vao /.crosspoint/themes/halo/",
-                                true);
-    }
-
-    // 3) Top-left Solid Black Chamfered Plates (NO white outer halo border - matches image_f99124.png)
-    char clkBuf[16] = "--:--";
-    char fullDateBuf[40] = "Chưa đặt giờ";
-    const time_t nowSec = X4ProRuntime::wallClockNow();
-    if (X4ProRuntime::isRtcValid(nowSec)) {
-      struct tm lt{};
-      localtime_r(&nowSec, &lt);
-      snprintf(clkBuf, sizeof(clkBuf), "%02d:%02d", lt.tm_hour, lt.tm_min);
-      static const char* kDays[7] = {"Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"};
-      snprintf(fullDateBuf, sizeof(fullDateBuf), "%s, %02d/%02d/%04d", kDays[lt.tm_wday % 7], lt.tm_mday, lt.tm_mon + 1,
-               lt.tm_year + 1900);
-      gZenixShownMinute = nowSec / 60;
-    }
-    const int clkTextW = measureHaloTrackedText(renderer, NOTOSANS_18_FONT_ID, clkBuf, 2, EpdFontFamily::BOLD);
-    const int clkW = std::max(150, clkTextW + 30);
-    const int clkH = 52;
-    fillHaloChamferRect(renderer, 16, kHeaderH + 14, clkW, clkH, 6, true);
-    const int clkTextY = kHeaderH + 14 + (clkH - zenixLineH(renderer, NOTOSANS_18_FONT_ID)) / 2;
-    drawHaloTrackedText(renderer, NOTOSANS_18_FONT_ID, 16 + (clkW - clkTextW) / 2, clkTextY, clkBuf, 2, false,
-                        EpdFontFamily::BOLD);
-
-    const int dateW = std::min(hw - 32, renderer.getTextWidth(SMALL_FONT_ID, fullDateBuf, EpdFontFamily::BOLD) + 24);
-    const int dateH = 26;
-    fillHaloChamferRect(renderer, 16, kHeaderH + 72, dateW, dateH, 4, true);
-    drawZenixPillText(renderer, SMALL_FONT_ID, 16, kHeaderH + 72, dateW, dateH, fullDateBuf, false,
-                      EpdFontFamily::BOLD);
-
-    // 4) Bottom Hero Outlined Chamfered Card (single clean 2px border - matches image_f99124.png)
-    const int cardX = 14, cardY = kHeroBottom - 84, cardW = hw - 28, cardH = 72;
-    fillHaloChamferRect(renderer, cardX, cardY, cardW, cardH, 12, false);
-    drawHaloChamferRect(renderer, cardX, cardY, cardW, cardH, 12, 2, true);
-
-    // Built-in CrossPoint BookIcon (exact icon from image_f99124.png)
-    renderer.drawIcon(BookIcon, cardX + 14, cardY + (cardH - 32) / 2, 32);
-
-    drawHaloTrackedText(renderer, UI_12_FONT_ID, cardX + 56, cardY + 13, "TIẾP TỤC ĐỌC", 1, true,
-                        EpdFontFamily::REGULAR);
-    if (hasContinueReading && !recentBooks.empty()) {
-      const auto& cur = recentBooks[0];
-      const int pct = std::clamp(continueReadingProgress, 0, 100);
-      char subBuf[128];
-      snprintf(subBuf, sizeof(subBuf), "%s  ·  %d%%", cur.title.c_str(), pct);
-      const std::string subShort = renderer.truncatedText(UI_10_FONT_ID, subBuf, cardW - 96);
-      renderer.drawText(UI_10_FONT_ID, cardX + 56, cardY + 41, subShort.c_str(), true);
-    } else {
-      renderer.drawText(UI_10_FONT_ID, cardX + 56, cardY + 41, "Chưa có sách đang đọc", true);
-    }
-    drawHaloChevron(renderer, cardX + cardW - 22, cardY + cardH / 2, 5, true);
-
-    // Clean divider below hero
-    renderer.fillRect(0, kHeroBottom, hw, 2, true);
-
-    // 5) 5-Row Vertical Menu using EXACT thin-line CrossPoint icons from image_f99124.png
-    static const char* kHaloLabels[5] = {"Trang chủ", "Thư viện", "Từ vựng", "Thống kê", "Thêm"};
-    static const uint8_t* const kHaloIcons[5] = {FolderIcon, LibraryIcon, BlocksIcon, TransferIcon, Settings2Icon};
-    constexpr int kMenuY0 = kHeroBottom + 6;
-    constexpr int kRowH = 62;
-    for (int i = 0; i < 5; ++i) {
-      const int ry = kMenuY0 + i * kRowH;
-      renderer.drawIcon(kHaloIcons[i], 20, ry + (kRowH - 32) / 2, 32);
-      renderer.drawText(UI_12_FONT_ID, 64, ry + (kRowH - zenixLineH(renderer, UI_12_FONT_ID)) / 2, kHaloLabels[i], true,
-                        EpdFontFamily::REGULAR);
-      drawHaloChevron(renderer, hw - 26, ry + kRowH / 2, 5, true);
-      if (i < 4) {
-        renderer.drawLine(20, ry + kRowH - 1, hw - 20, ry + kRowH - 1, true);
-      }
-    }
-
-    // 6) Ultra-clean 1-line tactical footer (lifted above X4 Pro bottom bezel)
-    const int fy = hh - 34;
-    renderer.drawLine(16, fy, hw - 16, fy, true);
-    drawHaloTrackedText(renderer, SMALL_FONT_ID, 16, fy + 5, "HALO // X4 PRO", 1, true, EpdFontFamily::REGULAR);
-    X4ProRuntime::CachedWeather hwInfo;
-    if (X4ProRuntime::state().homeWeather && X4ProRuntime::loadCachedWeather(hwInfo) && hwInfo.valid &&
-        hwInfo.temp[0] != '\0') {
-      const int tw = renderer.getTextWidth(SMALL_FONT_ID, hwInfo.temp);
-      renderer.drawText(SMALL_FONT_ID, hw - 16 - tw, fy + 5, hwInfo.temp, true);
-    }
+  if (isHaloTheme()) {
+    renderHaloHome();
     return;
   }
   const int w = renderer.getScreenWidth();
@@ -3139,9 +3055,7 @@ void HomeActivity::renderZenixStats() {
   const auto& st = X4ProRuntime::state();
 
   // Exact Zenix Stats layout: bottom 4-tab bar hidden for full 7-day chart height
-  renderer.drawText(UI_12_FONT_ID, 16, 14, "<  Thống kê đọc", true, EpdFontFamily::BOLD);
-  drawZenixBattery(renderer, w - 16, 16, powerManager.getBatteryPercentage());
-  renderer.drawLine(0, 52, w, 52, true);
+  drawZenixSubHeader(renderer, "Thống kê đọc", "RECORD");
 
   const int cx = 86, cy = 128, rad = 48;
   const uint32_t pct =
@@ -3269,9 +3183,7 @@ void HomeActivity::renderZenixStats() {
 
 void HomeActivity::renderZenixVocab() {
   const int w = renderer.getScreenWidth();
-  renderer.drawText(UI_12_FONT_ID, 16, 14, "<  Từ vựng", true, EpdFontFamily::BOLD);
-  drawZenixBattery(renderer, w - 16, 16, powerManager.getBatteryPercentage());
-  renderer.drawLine(0, 52, w, 52, true);
+  drawZenixSubHeader(renderer, "Từ vựng", "COMMS");
 
   const int lh16 = zenixLineH(renderer, NOTOSANS_16_FONT_ID);
   const int lh12 = zenixLineH(renderer, UI_12_FONT_ID);
@@ -3415,9 +3327,7 @@ void HomeActivity::renderZenixFlashcard() {
   const int w = renderer.getScreenWidth();
   const int h = renderer.getScreenHeight();
 
-  renderer.drawText(UI_12_FONT_ID, 16, 14, "<  Từ vựng", true, EpdFontFamily::BOLD);
-  drawZenixBattery(renderer, w - 16, 16, powerManager.getBatteryPercentage());
-  renderer.drawLine(0, 52, w, 52, true);
+  drawZenixSubHeader(renderer, "Từ vựng", "COMMS");
 
   if (zenixCards.empty()) {
     renderer.drawCenteredText(UI_12_FONT_ID, 300, "Chưa có từ trong /Vocab/reading.tsv", true);
@@ -3577,9 +3487,7 @@ void HomeActivity::prepareZenixQuizQuestion() {
 
 void HomeActivity::renderZenixQuiz() {
   const int w = renderer.getScreenWidth();
-  renderer.drawText(UI_12_FONT_ID, 16, 14, "<  Kiểm tra", true, EpdFontFamily::BOLD);
-  drawZenixBattery(renderer, w - 16, 16, powerManager.getBatteryPercentage());
-  renderer.drawLine(0, 52, w, 52, true);
+  drawZenixSubHeader(renderer, "Kiểm tra", "DRILL");
 
   if (zenixCards.empty()) {
     renderer.drawCenteredText(UI_12_FONT_ID, 300, "Chưa có từ trong /Vocab/reading.tsv", true);
@@ -3698,9 +3606,7 @@ void HomeActivity::renderZenixQuiz() {
 
 void HomeActivity::renderZenixBackup() {
   const int w = renderer.getScreenWidth();
-  renderer.drawText(UI_12_FONT_ID, 16, 14, "<  Sao lưu & Khôi phục", true, EpdFontFamily::BOLD);
-  drawZenixBattery(renderer, w - 16, 16, powerManager.getBatteryPercentage());
-  renderer.drawLine(0, 52, w, 52, true);
+  drawZenixSubHeader(renderer, "Sao lưu & Khôi phục", "BACKUP");
 
   const int lh12 = zenixLineH(renderer, UI_12_FONT_ID);
   const int cardX = 20, cardY = 82, cardW = w - 40, cardH = 186;
@@ -3771,9 +3677,7 @@ static int zenixPageCount(const size_t n) {
 
 void HomeActivity::renderZenixRecentFav() {
   const int w = renderer.getScreenWidth();
-  renderer.drawText(UI_12_FONT_ID, 16, 14, "<  Sách đọc gần đây", true, EpdFontFamily::BOLD);
-  drawZenixBattery(renderer, w - 16, 16, powerManager.getBatteryPercentage());
-  renderer.drawLine(0, 52, w, 52, true);
+  drawZenixSubHeader(renderer, "Sách đọc gần đây", "ARCHIVE");
 
   const auto recentList = buildZenixList(false);
   const auto favList = buildZenixList(true);
@@ -3840,9 +3744,15 @@ void HomeActivity::renderZenixMorePopup() {
   const int pw = 336, ph = 546;
   const int px = w - pw - 14, py = h - 66 - ph;
   const auto& st = X4ProRuntime::state();
-  renderer.fillRoundedRect(px + 3, py + 3, pw, ph, 14, Color::Black);
-  renderer.fillRoundedRect(px, py, pw, ph, 14, Color::White);
-  renderer.drawRoundedRect(px, py, pw, ph, 2, 14, true);
+  if (isHaloTheme()) {
+    x4halo::fillChamfer(renderer, px + 4, py + 4, pw, ph, 18);
+    x4halo::fillChamfer(renderer, px, py, pw, ph, 18, false);
+    x4halo::frameChamfer(renderer, px, py, pw, ph, 18, 3);
+  } else {
+    renderer.fillRoundedRect(px + 3, py + 3, pw, ph, 14, Color::Black);
+    renderer.fillRoundedRect(px, py, pw, ph, 14, Color::White);
+    renderer.drawRoundedRect(px, py, pw, ph, 2, 14, true);
+  }
 
   const std::string pomoItem = std::string("Pomodoro: ") + X4ProRuntime::pomodoroValueLabel();
   const std::string quoteItem =
@@ -4080,35 +3990,38 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
     }
     return true;
   }
-  if (isHaloMenu() && zenixView == ZenixView::Dashboard) {
-    // 1) Hero "TIẾP TỤC ĐỌC" card tap
-    if (ty >= 362 && ty <= 440 && tx >= 16 && tx <= w - 16) {
-      if (hasContinueReading && !recentBooks.empty()) {
-        haptic_feedback::touchAction();
-        onRecentBookSelected(recentBooks[0].path);
-        return true;
-      }
+  if (isHaloTheme() && zenixView == ZenixView::Dashboard) {
+    const bool hasBook = hasContinueReading && !recentBooks.empty();
+    int row = -1;
+    if (ty >= kHaloCardY && ty < kHaloCardY + kHaloCardH) {
+      row = 0;
+    } else if (ty >= kHaloShieldY && ty < kHaloShieldY + kHaloShieldH) {
+      row = 3;
+    } else if (ty >= kHaloMenuY && ty < kHaloMenuY + 5 * kHaloRowH) {
+      row = (ty - kHaloMenuY) / kHaloRowH;
     }
-    // 2) 5-row vertical menu (kMenuY0 = 454, kRowH = 64)
-    if (ty >= 454 && ty < 454 + 5 * 64) {
-      const int row = (ty - 454) / 64;
-      haptic_feedback::touchAction();
-      if (row == 0) {
-        gHaloShowZenixDash = true;
-        requestUpdate();
-      } else if (row == 1) {
-        onLibraryOpen();
-      } else if (row == 2) {
-        zenixView = ZenixView::Vocab;
-        requestUpdate();
-      } else if (row == 3) {
-        zenixView = ZenixView::Stats;
-        requestUpdate();
-      } else if (row == 4) {
-        zenixMoreOpen = true;
-        requestUpdate();
-      }
+    if (row < 0) {
+      if (toastCleared) requestUpdate();
       return true;
+    }
+    haptic_feedback::touchAction();
+    if (row == 0 && hasBook) {
+      onRecentBookSelected(recentBooks[0].path);
+    } else if (row <= 1) {
+      onLibraryOpen();
+    } else if (row == 2) {
+      {
+        RenderLock lock;  // the render task reads zenixCards
+        loadZenixVocab();
+        zenixView = ZenixView::Vocab;
+      }
+      requestUpdate();
+    } else if (row == 3) {
+      zenixView = ZenixView::Stats;
+      requestUpdate();
+    } else {
+      zenixMoreOpen = true;
+      requestUpdate();
     }
     return true;
   }

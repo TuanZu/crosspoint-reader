@@ -4,6 +4,7 @@
 #include <I18n.h>
 
 #include "CrossPointSettings.h"
+#include "custom/x4pro_halo.h"
 #include "fontIds.h"
 #include "images/Logo120.h"
 
@@ -244,25 +245,6 @@ void drawHaloCpb1bpp(const GfxRenderer& renderer, const uint8_t* bits, const int
   }
 }
 
-void drawHaloTrackedBootText(const GfxRenderer& renderer, const int fontId, const int centerX, const int y,
-                             const char* text, const int trackingPx, const bool black,
-                             const EpdFontFamily::Style style) {
-  int total = 0;
-  int len = 0;
-  char ch[2] = {0, 0};
-  for (const char* p = text; *p; ++p) {
-    ch[0] = *p;
-    total += renderer.getTextWidth(fontId, ch, style);
-    ++len;
-  }
-  if (len > 1) total += (len - 1) * trackingPx;
-  int penX = centerX - total / 2;
-  for (const char* p = text; *p; ++p) {
-    ch[0] = *p;
-    renderer.drawText(fontId, penX, y, ch, black, style);
-    penX += renderer.getTextWidth(fontId, ch, style) + trackingPx;
-  }
-}
 }  // namespace
 
 void BootActivity::onEnter() {
@@ -278,19 +260,16 @@ void BootActivity::onEnter() {
     const int embY = (pageHeight - 220) / 2 - 90;
     drawHaloCpb1bpp(renderer, kHaloEmblemLarge148x220, 148, 220, 19, embX, embY, true);
 
-    drawHaloTrackedBootText(renderer, NOTOSANS_18_FONT_ID, pageWidth / 2, pageHeight / 2 + 54, "UNSC", 6, false,
-                            EpdFontFamily::BOLD);
-    drawHaloTrackedBootText(renderer, UI_12_FONT_ID, pageWidth / 2, pageHeight / 2 + 102, "PERSONAL ARCHIVE", 3, false,
-                            EpdFontFamily::BOLD);
+    x4halo::drawText(renderer, (pageWidth - x4halo::textWidth("UNSC", true, 8)) / 2, pageHeight / 2 + 60, "UNSC", false,
+                     true, 8);
+    x4halo::drawText(renderer, (pageWidth - x4halo::textWidth("PERSONAL ARCHIVE", false, 2)) / 2, pageHeight / 2 + 106,
+                     "PERSONAL ARCHIVE", false, false, 2);
     renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 132, "Xteink X4 Pro", false);
 
-    // Tactical white progress bar
-    const int barW = 196;
-    const int barH = 12;
-    const int barX = (pageWidth - barW) / 2;
-    const int barY = pageHeight - 150;
-    renderer.drawRect(barX, barY, barW, barH, false);
-    renderer.fillRect(barX + 2, barY + 2, (barW - 4) * 72 / 100, barH - 4, false);
+    // Shields charged: the screen is drawn once, so the bar is shown complete
+    x4halo::segmentBar(renderer, (pageWidth - 240) / 2, pageHeight - 150, 240, 16, 10, 10, false);
+    x4halo::drawText(renderer, (pageWidth - x4halo::textWidth("SYSTEMS ONLINE")) / 2, pageHeight - 122,
+                     "SYSTEMS ONLINE", false);
     renderer.displayBuffer();
     return;
   }

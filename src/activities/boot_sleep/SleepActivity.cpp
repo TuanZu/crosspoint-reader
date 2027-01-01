@@ -35,6 +35,7 @@
 #include "activities/reader/ReaderUtils.h"
 #include "components/UITheme.h"
 #include "custom/x4pro_flipdigits.h"
+#include "custom/x4pro_halo.h"
 #include "custom/x4pro_runtime.h"
 #include "fontIds.h"
 #include "images/Logo120.h"
@@ -2026,6 +2027,109 @@ constexpr bool FLIP_CLOCK_TICKS = FREEINK_DEVICE_X4PRO;
 constexpr int FLIP_CLOCK_MIN_BATTERY = 20;
 
 // Layout for 480x800 portrait: one 32px margin, hairline rules instead of boxes.
+// Halo lock screen: artwork for the time of day, a quote as the ship AI's log,
+// and a bottom strip with the reading rank.
+void drawHaloLockScreen(const GfxRenderer& renderer) {
+  const int w = renderer.getScreenWidth();
+  const int h = renderer.getScreenHeight();
+  constexpr int kStripH = 40;
+  X4ProRuntime::loadConfigs();
+  X4ProRuntime::loadStats();
+  X4ProRuntime::rollDayIfNeeded(X4ProRuntime::currentEpochDay());
+  X4ProRuntime::saveStatsAtomic();  // deep sleep loses RAM
+  const auto& st = X4ProRuntime::state();
+
+  // 1: morning (05-11), 2: day (11-18), 3: night. Any other file is used when that one is missing.
+  const time_t nowSec = X4ProRuntime::wallClockNow();
+  const bool clockOk = X4ProRuntime::isRtcValid(nowSec);
+  struct tm t{};
+  if (clockOk) localtime_r(&nowSec, &t);
+  const int first = !clockOk ? static_cast<int>(millis() % 3)
+                             : ((t.tm_hour >= 5 && t.tm_hour < 11)    ? 0
+                                : (t.tm_hour >= 11 && t.tm_hour < 18) ? 1
+                                                                      : 2);
+  bool art = false;
+  for (int i = 0; i < 3 && !art; ++i) {
+    char path[64];
+    const int n = (first + i) % 3 + 1;
+    snprintf(path, sizeof(path), "/.sleep/halo-sleep-%d.bmp", n);
+    art = x4halo::drawDitheredBmp(renderer, path, 0, 0, w, h);
+    if (art) break;
+    snprintf(path, sizeof(path), "/.crosspoint/themes/halo/halo-sleep-%d.bmp", n);
+    art = x4halo::drawDitheredBmp(renderer, path, 0, 0, w, h);
+  }
+
+  char date[40] = "";
+  if (clockOk) {
+    static const char* kDays[7] = {"Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"};
+    snprintf(date, sizeof(date), "%s, %02d/%02d", kDays[t.tm_wday % 7], t.tm_mday, t.tm_mon + 1);
+  }
+
+  if (!art) {
+    for (int gx = 40; gx < w; gx += 40) renderer.drawLine(gx, 80, gx, 480, true);
+    for (int gy = 80; gy <= 480; gy += 40) renderer.drawLine(0, gy, w, gy, true);
+    x4halo::fillChamfer(renderer, (w - 200) / 2, 120, 200, 260, 24, false);
+    x4halo::frameChamfer(renderer, (w - 200) / 2, 120, 200, 260, 24, 3);
+    drawHaloSleepCpb1bpp(renderer, kHaloSleepEmblem200x96, 200, 96, 25, (w - 200) / 2, 160, false);
+    x4halo::drawText(renderer, (w - x4halo::textWidth("UNSC", true, 4)) / 2, 290, "UNSC", true, true, 4);
+    x4halo::drawText(renderer, (w - x4halo::textWidth("PERSONAL ARCHIVE")) / 2, 334, "PERSONAL ARCHIVE");
+  }
+
+  // Header plates
+  x4halo::fillChamfer(renderer, 14, 16, 160, 44, 10);
+  drawHaloSleepCpb1bpp(renderer, kHaloHeaderEmblem32x32, 32, 32, 4, 24, 22, true);
+  x4halo::drawText(renderer, 66, 31, "UNSC", false, false, 3);
+  if (date[0]) {
+    const int dw = renderer.getTextWidth(UI_10_FONT_ID, date, EpdFontFamily::BOLD) + 24;
+    x4halo::fillChamfer(renderer, w - 14 - dw, 16, dw, 44, 10);
+    renderer.drawText(UI_10_FONT_ID, w - 14 - dw + 12, 38 - renderer.getLineHeight(UI_10_FONT_ID) / 2, date, false,
+                      EpdFontFamily::BOLD);
+  }
+
+  // Shields: today's reading against the goal
+  const uint32_t goal = std::max<uint32_t>(1, st.dailyGoalMinutes);
+  const int shieldY = h - kStripH - 44;
+
+  // Ship AI log: the quote or one of the reader's own highlights
+  std::string quote, source;
+  if (X4ProRuntime::loadSleepQuote(quote, source) && !quote.empty()) {
+    const auto lines = renderer.wrappedText(UI_10_FONT_ID, quote.c_str(), w - 68, 6);
+    const int lh = renderer.getLineHeight(UI_10_FONT_ID) + 2;
+    const int boxH = 44 + static_cast<int>(lines.size()) * lh + (source.empty() ? 6 : 28);
+    const int boxY = shieldY - 12 - boxH;
+    x4halo::fillChamfer(renderer, 14, boxY, w - 28, boxH, 16, false);
+    x4halo::frameChamfer(renderer, 14, boxY, w - 28, boxH, 16, 2);
+    const int tabW = x4halo::textWidth("AI LOG") + 24;
+    x4halo::fillChamfer(renderer, 28, boxY + 8, tabW, 23, 5);
+    x4halo::drawText(renderer, 40, boxY + 13, "AI LOG", false);
+    int y = boxY + 40;
+    for (const auto& line : lines) {
+      renderer.drawText(UI_10_FONT_ID, 34, y, line.c_str(), true);
+      y += lh;
+    }
+    if (!source.empty()) {
+      const std::string by = renderer.truncatedText(SMALL_FONT_ID, ("— " + source).c_str(), w - 68);
+      renderer.drawText(SMALL_FONT_ID, w - 34 - renderer.getTextWidth(SMALL_FONT_ID, by.c_str()), y + 4, by.c_str(),
+                        true);
+    }
+  }
+
+  x4halo::fillChamfer(renderer, 14, shieldY, w - 28, 36, 10, false);
+  x4halo::frameChamfer(renderer, 14, shieldY, w - 28, 36, 10, 2);
+  x4halo::drawText(renderer, 28, shieldY + 12, st.todayMinutes >= goal ? "SHIELDS FULL" : "SHIELDS");
+  x4halo::segmentBar(renderer, 196, shieldY + 10, w - 196 - 28, 16, 10,
+                     static_cast<int>(std::min<uint32_t>(10, st.todayMinutes * 10 / goal)));
+
+  // Bottom strip: rank and battery, above the bezel
+  const x4halo::Rank rank = x4halo::rankFor(st.totalMinutes);
+  renderer.fillRect(0, h - kStripH, w, kStripH, true);
+  x4halo::drawInsignia(renderer, 14, h - kStripH + 8, rank.level, false);
+  x4halo::drawText(renderer, 46, h - kStripH + 14, rank.name, false);
+  char battery[16];
+  snprintf(battery, sizeof(battery), "%u%%", static_cast<unsigned>(powerManager.getBatteryPercentage()));
+  x4halo::drawText(renderer, w - 16 - x4halo::textWidth(battery), h - kStripH + 14, battery, false);
+}
+
 void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
   const int w = renderer.getScreenWidth();
   const int h = renderer.getScreenHeight();
@@ -2053,14 +2157,6 @@ void drawZenixSleepDashboardImpl(const GfxRenderer& renderer) {
     const bool live = FLIP_CLOCK_TICKS && X4ProRuntime::isRtcValid(nowSec) &&
                       powerManager.getBatteryPercentage() > FLIP_CLOCK_MIN_BATTERY;
     drawFlipClockHeader(renderer, live);
-  } else if (SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::HALO_LOCK) {
-    renderer.fillRect(0, 0, w, 26, true);
-    renderer.fillRect(14, 6, 3, 14, false);
-    renderer.drawText(SMALL_FONT_ID, 24, 7, "UNSC // PERSONAL ARCHIVE", false);
-    renderer.drawCenteredText(UI_12_FONT_ID, 32, dayLabel, true, EpdFontFamily::BOLD);
-    renderer.fillRect(0, h - 34, w, 34, true);
-    renderer.drawText(SMALL_FONT_ID, 16, h - 27, "CROSSPOINT // X4 PRO", false);
-    drawZenixHugeDate(renderer, 80, dmLabel);
   } else {
     renderer.drawCenteredText(UI_12_FONT_ID, 30, dayLabel, true, EpdFontFamily::BOLD);
     drawZenixHugeDate(renderer, 80, dmLabel);
@@ -2237,57 +2333,7 @@ void SleepActivity::renderDefaultSleepScreen() const {
     return;
   }
   if (pageWidth <= pageHeight && SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::HALO_LOCK) {
-    static const char* kHaloSleepCandidates[3][2] = {
-        {"/.sleep/halo-sleep-1.bmp", "/.crosspoint/themes/halo/halo-sleep-1.bmp"},
-        {"/.sleep/halo-sleep-2.bmp", "/.crosspoint/themes/halo/halo-sleep-2.bmp"},
-        {"/.sleep/halo-sleep-3.bmp", "/.crosspoint/themes/halo/halo-sleep-3.bmp"},
-    };
-    // Collect whichever of the 3 artworks exist on SD, then pick one at random per sleep
-    const char* foundPaths[3] = {nullptr, nullptr, nullptr};
-    int foundCount = 0;
-    for (int i = 0; i < 3; ++i) {
-      for (int p = 0; p < 2; ++p) {
-        if (Storage.exists(kHaloSleepCandidates[i][p])) {
-          foundPaths[foundCount++] = kHaloSleepCandidates[i][p];
-          break;
-        }
-      }
-    }
-    bool drawnHaloSleep = false;
-    if (foundCount > 0) {
-      const time_t nowSec = X4ProRuntime::wallClockNow();
-      const int pick = static_cast<int>((static_cast<uint32_t>(millis()) ^ static_cast<uint32_t>(nowSec)) %
-                                        static_cast<uint32_t>(foundCount));
-      HalFile sf;
-      if (Storage.openFileForRead("SLP", foundPaths[pick], sf)) {
-        Bitmap bmp(sf);
-        if (bmp.parseHeaders() == BmpReaderError::Ok) {
-          renderer.drawBitmap(bmp, 0, 0, pageWidth, pageHeight);
-          drawnHaloSleep = true;
-        }
-        sf.close();
-      }
-    }
-    if (drawnHaloSleep) {
-      // Real UNSC header emblem + compact badge (matches Halo theme.json sleep region)
-      drawHaloSleepCpb1bpp(renderer, kHaloHeaderEmblem32x32, 32, 32, 4, 20, 18, true);
-      renderer.fillRect(58, 22, 88, 24, true);
-      renderer.drawText(UI_10_FONT_ID, 68, 25, "UNSC", false, EpdFontFamily::BOLD);
-      // Real Halo sleep emblem centered above bottom strip (cleared for X4 Pro bezel)
-      drawHaloSleepCpb1bpp(renderer, kHaloSleepEmblem200x96, 200, 96, 25, (pageWidth - 200) / 2, pageHeight - 146,
-                           true);
-      // Bottom HUD strip lifted above X4 Pro bottom bezel
-      renderer.fillRect(0, pageHeight - 36, pageWidth, 36, true);
-      renderer.drawText(SMALL_FONT_ID, 16, pageHeight - 28, "CROSSPOINT // X4 PRO", false);
-      char batBuf[16];
-      snprintf(batBuf, sizeof(batBuf), "%u%%", static_cast<unsigned>(powerManager.getBatteryPercentage()));
-      const int bw = renderer.getTextWidth(SMALL_FONT_ID, batBuf);
-      renderer.drawText(SMALL_FONT_ID, pageWidth - 16 - bw, pageHeight - 28, batBuf, false);
-      renderer.displayBuffer(kSleepClean);
-      return;
-    }
-    // Graceful fallback if user hasn't copied halo-sleep-*.bmp to SD yet
-    drawZenixSleepDashboardImpl(renderer);
+    drawHaloLockScreen(renderer);
     renderer.displayBuffer(kSleepClean);
     return;
   }

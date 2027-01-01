@@ -100,6 +100,7 @@ struct RuntimeState {
   uint32_t weekMinutes[7] = {0, 0, 0, 0, 0, 0, 0};
   uint32_t monthMinutes = 0;
   uint32_t yearMinutes = 0;
+  uint32_t totalMinutes = 0;   // lifetime reading time, sets the Halo rank
   uint32_t lastYearMonth = 0;  // e.g. 202612
   uint16_t lastYear = 0;
   uint16_t monthBooks = 0;
@@ -412,12 +413,13 @@ inline bool writeFileAtomic(const char* path, const uint8_t* data, size_t size) 
 
 inline void saveStatsAtomic() {
   auto& s = state();
-  char buf[448];
+  char buf[512];
   const int n = snprintf(
       buf, sizeof(buf),
       "{\"d\":%lu,\"m\":%lu,\"p\":%lu,\"g\":%lu,\"st\":%lu,\"bs\":%lu,"
       "\"w\":[%lu,%lu,%lu,%lu,%lu,%lu,%lu],"
-      "\"mm\":%lu,\"ym\":%lu,\"ymk\":%lu,\"yk\":%u,\"mb\":%u,\"yb\":%u,\"vw\":[%lu,%lu,%lu,%lu,%lu,%lu,%lu]}\n",
+      "\"mm\":%lu,\"ym\":%lu,\"ymk\":%lu,\"yk\":%u,\"mb\":%u,\"yb\":%u,\"tm\":%lu,\"vw\":[%lu,%lu,%lu,%lu,%lu,%lu,%lu]}"
+      "\n",
       static_cast<unsigned long>(s.lastEpochDay), static_cast<unsigned long>(s.todayMinutes),
       static_cast<unsigned long>(s.todayPages), static_cast<unsigned long>(s.dailyGoalMinutes),
       static_cast<unsigned long>(s.streakDays), static_cast<unsigned long>(s.bestStreak),
@@ -427,10 +429,10 @@ inline void saveStatsAtomic() {
       static_cast<unsigned long>(s.weekMinutes[6]), static_cast<unsigned long>(s.monthMinutes),
       static_cast<unsigned long>(s.yearMinutes), static_cast<unsigned long>(s.lastYearMonth),
       static_cast<unsigned>(s.lastYear), static_cast<unsigned>(s.monthBooks), static_cast<unsigned>(s.yearBooks),
-      static_cast<unsigned long>(s.weekVocabReviews[0]), static_cast<unsigned long>(s.weekVocabReviews[1]),
-      static_cast<unsigned long>(s.weekVocabReviews[2]), static_cast<unsigned long>(s.weekVocabReviews[3]),
-      static_cast<unsigned long>(s.weekVocabReviews[4]), static_cast<unsigned long>(s.weekVocabReviews[5]),
-      static_cast<unsigned long>(s.weekVocabReviews[6]));
+      static_cast<unsigned long>(s.totalMinutes), static_cast<unsigned long>(s.weekVocabReviews[0]),
+      static_cast<unsigned long>(s.weekVocabReviews[1]), static_cast<unsigned long>(s.weekVocabReviews[2]),
+      static_cast<unsigned long>(s.weekVocabReviews[3]), static_cast<unsigned long>(s.weekVocabReviews[4]),
+      static_cast<unsigned long>(s.weekVocabReviews[5]), static_cast<unsigned long>(s.weekVocabReviews[6]));
   if (n <= 0 || n >= static_cast<int>(sizeof(buf))) return;
   writeFileAtomic(STATS_PATH, reinterpret_cast<const uint8_t*>(buf), static_cast<size_t>(n));
 }
@@ -440,7 +442,7 @@ inline void loadStats() {
   if (s.statsLoaded) return;
   s.statsLoaded = true;
 
-  char buf[448];
+  char buf[512];
   const auto readValid = [&buf](const char* path) -> bool {
     HalFile f;
     if (!Storage.openFileForRead("X4P", path, f)) return false;
@@ -500,6 +502,12 @@ inline void loadStats() {
   // Only for old files without month/year fields: the 7-day sum can span two months.
   if (!strstr(buf, "\"mm\":") && s.monthMinutes < wsum) s.monthMinutes = wsum;
   if (!strstr(buf, "\"ym\":") && s.yearMinutes < s.monthMinutes) s.yearMinutes = s.monthMinutes;
+  unsigned long total = 0;
+  if (const char* ptm = strstr(buf, "\"tm\":")) {
+    if (sscanf(ptm, "\"tm\":%lu", &total) == 1) s.totalMinutes = total;
+  }
+  // Files written before the lifetime counter: start from what this year already holds.
+  if (s.totalMinutes < s.yearMinutes) s.totalMinutes = s.yearMinutes;
   rollDayIfNeeded(currentEpochDay());
 }
 
@@ -544,6 +552,7 @@ inline void creditReadingTime(uint32_t nowMs, bool creditLongGap) {
     ++s.weekMinutes[6];
     ++s.monthMinutes;
     ++s.yearMinutes;
+    ++s.totalMinutes;
   }
 }
 

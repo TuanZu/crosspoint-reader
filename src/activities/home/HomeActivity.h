@@ -143,6 +143,7 @@ class HomeActivity final : public Activity {
   void drawZenixBitmapCover(const std::string& thumbPath, int x, int y, int w, int h,
                             const std::string& fallbackTitle = "") const;
   void renderZenixDashboard();
+  void renderHaloHome();
   void renderReadingBoard();
   void renderZenixStats();
   void renderZenixVocab();
