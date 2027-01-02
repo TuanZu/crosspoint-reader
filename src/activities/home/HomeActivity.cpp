@@ -611,9 +611,8 @@ static std::vector<RecentBook> buildZenixFavShelf() {
 
 namespace {
 struct HaloPopupLayout {
-  int x, y, w, h, tabY, tabW, coverY, sugHdrY, sugY, sugW, closeY;
+  int x, y, w, h, tabY, tabW, coverY, closeY;
   int coverX(const size_t i) const { return x + (w - 4 * 104 - 3 * 8) / 2 + static_cast<int>(i) * 112; }
-  int sugX(const int i) const { return x + 12 + i * (sugW + 8); }
 };
 
 // Anchored to the bottom edge, like the "Thêm" popup
@@ -621,15 +620,11 @@ HaloPopupLayout haloPopupLayout(const int screenW, const int screenH) {
   HaloPopupLayout p{};
   p.x = 8;
   p.w = screenW - 16;
-  // Without the "Nên đọc" shelf the popup shrinks to the covers instead of leaving a blank block
-  p.h = X4ProRuntime::state().homeSuggest ? 514 : 312;
+  p.h = 312;
   p.y = screenH - p.h - 12;
   p.tabY = p.y + 14;
   p.tabW = 118;
   p.coverY = p.tabY + 50;
-  p.sugHdrY = p.coverY + 200;
-  p.sugY = p.sugHdrY + 34;
-  p.sugW = (p.w - 32) / 2;
   p.closeY = p.y + p.h - 56;
   return p;
 }
@@ -724,15 +719,6 @@ void HomeActivity::loop() {
             if (static_cast<size_t>(idx) < shelf.size()) {
               favPath = shelf[idx].path;
               favTitle = shelf[idx].title;
-            }
-          } else if (X4ProRuntime::state().homeSuggest) {
-            const HaloPopupLayout p = haloPopupLayout(w, h);
-            if (ty >= p.sugY && ty < p.sugY + 150) {
-              const int col = tx < w / 2 ? 0 : 1;
-              if (!gZenixPickPath[col].empty()) {
-                favPath = gZenixPickPath[col];
-                favTitle = gZenixPickTitle[col];
-              }
             }
           }
         } else if (isHaloTheme() || isDashTheme()) {
@@ -977,14 +963,16 @@ static int zenixWideFitHeight(const std::string& coverPath, const int w, const i
 }
 
 // Tile order of the Arsenal grid; values are the action ids of the More menu.
-static constexpr int kHaloArsenalBase = 12;  // tiles of the standard Armory
-static constexpr int kHaloArsenalMax = 13;   // + Plugins / online catalogue when the home slot is in use
-static constexpr int kHaloArsenal[kHaloArsenalMax] = {10, 11, 0, 5, 1, 3, 2, 4, 7, 9, 8, 6, 12};
+static constexpr int kHaloArsenalBase = 11;  // tiles of the standard Armory
+static constexpr int kHaloArsenalMax = 12;   // + Plugins / online catalogue when the home slot is in use
+static constexpr int kHaloActionCount = 13;  // action ids 0..12; id 8 (suggestions) only exists in Zenix
+static constexpr int kHaloTightOver = 12;    // more tiles than this would need slimmer tiles
+static constexpr int kHaloArsenal[kHaloArsenalMax] = {10, 11, 0, 5, 1, 3, 2, 4, 7, 9, 6, 12};
 static constexpr int kHaloTileH = 96, kHaloTileStep = 102, kHaloArsenalY = 66;
 
 static Rect haloTileRect(const int screenW, const int i, const int count) {
   const int tw = (screenW - 40) / 2;
-  const bool tight = count > kHaloArsenalBase;  // a seventh row needs slimmer tiles
+  const bool tight = count > kHaloTightOver;  // a seventh row needs slimmer tiles
   return Rect{14 + (i % 2) * (tw + 12), kHaloArsenalY + 44 + (i / 2) * (tight ? 88 : kHaloTileStep), tw,
               tight ? 82 : kHaloTileH};
 }
@@ -1161,12 +1149,6 @@ void HomeActivity::render(RenderLock&&) {
       addTarget(p.x + p.w - 124, p.tabY, 112, 36);
       const size_t count = zenixFavTab ? buildZenixFavShelf().size() : recentBooks.size();
       for (size_t i = 0; i < count && i < 4; ++i) addTarget(p.coverX(i) - 2, p.coverY - 2, 108, 160);
-      if (X4ProRuntime::state().homeSuggest) {
-        addTarget(p.x + p.w - 134, p.sugHdrY - 4, 122, 30);
-        for (int i = 0; i < 2; ++i) {
-          if (!gZenixPickPath[i].empty()) addTarget(p.sugX(i), p.sugY, p.sugW, 150);
-        }
-      }
       addTarget(p.x + 12, p.closeY, p.w - 24, 44);
     } else if (zenixView == ZenixView::Dashboard && !gZenixDictHistOpen && isHaloTheme()) {
       gZenixTargetMode = 0;
@@ -1264,7 +1246,7 @@ void HomeActivity::render(RenderLock&&) {
         }
       }
       for (auto& pick : gZenixPickCache) {
-        if (isDashTheme() || !pick.ok || !X4ProRuntime::state().homeSuggest) continue;
+        if (isDashTheme() || isHaloTheme() || !pick.ok || !X4ProRuntime::state().homeSuggest) continue;
         RecentBook book;
         book.path = pick.path;
         book.coverBmpPath = pick.coverBmpPath;
@@ -3149,7 +3131,7 @@ void HomeActivity::renderHaloArsenal() {
     weatherValue = std::string(wx.temp) + (wx.desc[0] != '\0' ? std::string(" · ") + wx.desc : std::string());
   }
   const bool plugins = slotItem() == HomeMenuItem::PLUGINS;
-  const char* names[kHaloArsenalMax] = {"Truyền tệp",
+  const char* names[kHaloActionCount] = {"Truyền tệp",
                                         "Lịch sử tra từ",
                                         "Pomodoro",
                                         "Trích dẫn",
@@ -3162,7 +3144,7 @@ void HomeActivity::renderHaloArsenal() {
                                         "Gần đây",
                                         "Duyệt tệp",
                                         plugins ? "Tiện ích" : "Kho sách"};
-  const std::string values[kHaloArsenalMax] = {"Qua Wi-Fi",
+  const std::string values[kHaloActionCount] = {"Qua Wi-Fi",
                                                "Từ đã tra",
                                                pomo,
                                                quote,
@@ -3175,11 +3157,11 @@ void HomeActivity::renderHaloArsenal() {
                                                "Đang đọc · Yêu thích",
                                                "Thẻ nhớ",
                                                plugins ? "Ứng dụng mở rộng" : "Tải sách online"};
-  const bool tight = tiles > kHaloArsenalBase;
+  const bool tight = tiles > kHaloTightOver;
   for (int i = 0; i < tiles; ++i) {
     const int id = kHaloArsenal[i];
     const Rect r = haloTileRect(w, i, tiles);
-    const bool on = (id == 7 && st.homeWeather) || (id == 8 && st.homeSuggest) || (id == 9 && st.readerRecap) ||
+    const bool on = (id == 7 && st.homeWeather) || (id == 9 && st.readerRecap) ||
                     (id == 2 && st.pomoRunning && st.pomoMinutes > 0);
     x4halo::frameChamfer(renderer, r.x, r.y, r.width, r.height, 12, 2);
     // status lamp: solid when the module is switched on
@@ -4275,35 +4257,6 @@ void HomeActivity::renderHaloRecentPopup() {
     }
   }
 
-  if (X4ProRuntime::state().homeSuggest) {
-    refreshZenixPicks();
-    renderer.fillRect(p.x + 12, p.sugHdrY - 10, p.w - 24, 2, true);
-    renderer.drawText(UI_10_FONT_ID, p.x + 16, p.sugHdrY, "NÊN ĐỌC", true, EpdFontFamily::BOLD);
-    drawZenixPillText(renderer, SMALL_FONT_ID, p.x + p.w - 134, p.sugHdrY - 4, 122, 30, "Xem thêm >", true,
-                      EpdFontFamily::BOLD);
-    for (int i = 0; i < 2; ++i) {
-      const int cx = p.sugX(i);
-      x4halo::frameChamfer(renderer, cx, p.sugY, p.sugW, 150, 10, 1);
-      if (gZenixPickPath[i].empty()) {
-        renderer.drawText(SMALL_FONT_ID, cx + 10, p.sugY + 64, "Thêm sách để gợi ý", true);
-        continue;
-      }
-      const auto& b = gZenixPickCache[i];
-      drawZenixBitmapCover(b.coverBmpPath, cx + 8, p.sugY + 8, 90, 134, b.title);
-      int titleY = p.sugY + 12;
-      drawZenixWrappedLines(renderer, UI_10_FONT_ID, cx + 106, titleY, p.sugW - 114, b.title, b.genre.empty() ? 4 : 3,
-                            EpdFontFamily::BOLD);
-      if (!b.genre.empty()) {
-        const std::string g = renderer.truncatedText(SMALL_FONT_ID, b.genre.c_str(), p.sugW - 114 - 12);
-        const int gw = renderer.getTextWidth(SMALL_FONT_ID, g.c_str()) + 12;
-        const int gy = p.sugY + 150 - 36;
-        x4halo::frameChamfer(renderer, cx + 106, gy, gw, 24, 6, 1);
-        renderer.drawText(SMALL_FONT_ID, cx + 112, gy + (24 - zenixLineH(renderer, SMALL_FONT_ID)) / 2, g.c_str(),
-                          true);
-      }
-    }
-  }
-
   x4halo::fillChamfer(renderer, p.x + 12, p.closeY, p.w - 24, 44, 10);
   drawZenixPillText(renderer, UI_10_FONT_ID, p.x + 12, p.closeY, p.w - 24, 44, "ĐÓNG", false, EpdFontFamily::BOLD);
 }
@@ -4511,16 +4464,6 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
       const auto shelf = zenixFavTab ? buildZenixFavShelf() : recentBooks;
       if (static_cast<size_t>(cover) < shelf.size()) {
         onRecentBookSelected(shelf[cover].path);
-        return true;
-      }
-    } else if (X4ProRuntime::state().homeSuggest && hit(p.x + p.w - 134, p.sugHdrY - 4, 122, 30)) {
-      gZenixRecentPopup = false;
-      onLibraryOpen();
-      return true;
-    } else if (X4ProRuntime::state().homeSuggest && hit(p.x + 12, p.sugY, p.w - 24, 150)) {
-      const int col = tx < w / 2 ? 0 : 1;
-      if (!gZenixPickPath[col].empty()) {
-        onRecentBookSelected(gZenixPickPath[col]);
         return true;
       }
     }
