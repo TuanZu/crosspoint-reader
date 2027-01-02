@@ -515,6 +515,7 @@ static time_t gZenixShownMinute = 0;
 static std::string gZenixToast;
 static uint32_t gZenixToastUntilMs = 0;
 static int gZenixListPage = 0;  // page of the Recent / Favorites view
+static int gHaloStatsPage = 0;  // Halo Records: 0 = service record, 1 = medals
 
 static void drawZenixPanel(const GfxRenderer& renderer, const int x, const int y, const int w, const int h) {
   if (SETTINGS.uiTheme == CrossPointSettings::UI_THEME::HALO) {
@@ -972,9 +973,10 @@ static constexpr int kHaloTileH = 96, kHaloTileStep = 102, kHaloArsenalY = 66;
 
 static Rect haloTileRect(const int screenW, const int i, const int count) {
   const int tw = (screenW - 40) / 2;
-  const bool tight = count > kHaloTightOver;  // a seventh row needs slimmer tiles
-  return Rect{14 + (i % 2) * (tw + 12), kHaloArsenalY + 44 + (i / 2) * (tight ? 88 : kHaloTileStep), tw,
-              tight ? 82 : kHaloTileH};
+  const bool tight = count > kHaloTightOver;           // a seventh row needs slimmer tiles
+  const bool wide = count % 2 == 1 && i == count - 1;  // an odd last tile takes the whole row
+  return Rect{14 + (i % 2) * (tw + 12), kHaloArsenalY + 44 + (i / 2) * (tight ? 88 : kHaloTileStep),
+              wide ? tw * 2 + 12 : tw, tight ? 82 : kHaloTileH};
 }
 
 static int gZenixRecentFocus = -1;
@@ -2921,111 +2923,211 @@ void HomeActivity::renderHaloStats() {
   const x4halo::Rank rank = x4halo::rankFor(st.totalMinutes);
   const int lh10 = zenixLineH(renderer, UI_10_FONT_ID);
   const int lh12 = zenixLineH(renderer, UI_12_FONT_ID);
-  drawZenixSubHeader(renderer, "Hồ sơ quân nhân", "RECORD");
-
-  // Rank card and the road to the next promotion
-  haloPanel(renderer, 16, 66, w - 32, 132, "RANK");
-  x4halo::fillChamfer(renderer, 30, 94, 48, 48, 10);
-  x4halo::drawInsignia(renderer, 42, 106, rank.level, false);
-  x4halo::drawText(renderer, 92, 100, rank.name, true, true);
-  char buf[96];
-  snprintf(buf, sizeof(buf), "Cấp %d/8 · %luh%02lu đã đọc", rank.level + 1,
-           static_cast<unsigned long>(st.totalMinutes / 60), static_cast<unsigned long>(st.totalMinutes % 60));
-  renderer.drawText(SMALL_FONT_ID, 92, 130, buf, true);
-  uint32_t filled = 20;
-  if (rank.nextMinutes > st.totalMinutes) {
-    filled = st.totalMinutes * 20 / rank.nextMinutes;
-    const uint32_t left = rank.nextMinutes - st.totalMinutes;
-    snprintf(buf, sizeof(buf), "Còn %luh%02lu để thăng %s", static_cast<unsigned long>(left / 60),
-             static_cast<unsigned long>(left % 60), rank.nextName);
-  } else {
-    snprintf(buf, sizeof(buf), "Đã đạt quân hàm cao nhất");
-  }
-  x4halo::segmentBar(renderer, 30, 152, w - 60, 12, 20, static_cast<int>(filled));
-  renderer.drawText(SMALL_FONT_ID, 30, 172, buf, true);
-
-  // Today's mission
-  haloPanel(renderer, 16, 212, w - 32, 102, "DAILY MISSION");
   const uint32_t goal = st.dailyGoalMinutes;
-  const uint32_t pct = goal > 0 ? std::min<uint32_t>(100, st.todayMinutes * 100 / goal) : 0;
-  snprintf(buf, sizeof(buf), "%lu / %lu phút · %lu trang", static_cast<unsigned long>(st.todayMinutes),
-           static_cast<unsigned long>(goal), static_cast<unsigned long>(st.todayPages));
-  renderer.drawText(UI_12_FONT_ID, 30, 236, buf, true, EpdFontFamily::BOLD);
-  x4halo::segmentBar(renderer, 30, 268, w - 188, 16, 10, static_cast<int>(pct / 10));
-  const char* state = pct >= 100 ? "Hoàn thành" : (pct > 0 ? "Đang làm" : "Chờ lệnh");
-  haloButton(renderer, w - 146, 262, 116, 28, state, pct >= 100, SMALL_FONT_ID);
 
-  if (st.todayMinutes > 0 && st.todayPages > 0) {
-    const uint32_t ppm10 = st.todayPages * 10UL / st.todayMinutes;
-    snprintf(buf, sizeof(buf), "Tốc độ: %lu.%lu tr/phút · ~%lu WPM", static_cast<unsigned long>(ppm10 / 10),
-             static_cast<unsigned long>(ppm10 % 10),
-             static_cast<unsigned long>(st.todayPages * 250UL / st.todayMinutes));
-    renderer.drawText(SMALL_FONT_ID, 30, 290, buf, true);
+  // Figures both pages draw from
+  uint32_t total7 = 0, vocab7 = 0;
+  int daysHit = 0;
+  for (int i = 0; i < 7; ++i) {
+    total7 += st.weekMinutes[i];
+    vocab7 += st.weekVocabReviews[i];
+    if (goal > 0 && st.weekMinutes[i] >= goal) ++daysHit;
   }
-
-  // Service medals
-  uint32_t total7 = 0;
-  for (int i = 0; i < 7; ++i) total7 += st.weekMinutes[i];
   const uint32_t monthMins = std::max(st.monthMinutes, total7);
   const uint32_t yearMins = std::max(st.yearMinutes, monthMins);
+  const uint32_t streak = X4ProRuntime::currentStreak();
+  const uint32_t bestStreak = std::max<uint32_t>(st.bestStreak, streak);
+
+  // Service medals: each one is earned from figures the firmware already keeps
+  struct Medal {
+    const char* code;
+    const char* name;
+    const char* cond;
+    uint32_t cur;
+    uint32_t target;
+    const char* unit;
+  };
+  const Medal medals[8] = {
+      {"1H", "KHỞI ĐỘNG", "Đọc tổng 1 giờ", st.totalMinutes, 60, "phút"},
+      {"7D", "BỀN BỈ", "Chuỗi 7 ngày", bestStreak, 7, "ngày"},
+      {"30D", "THÉP", "Chuỗi 30 ngày", bestStreak, 30, "ngày"},
+      {"10", "MỌT SÁCH", "10 cuốn/năm", st.yearBooks, 10, "cuốn"},
+      {"20H", "MARATHON", "20 giờ/tháng", monthMins / 60, 20, "giờ"},
+      {"5/7", "CHUẨN XÁC", "5/7 ngày đủ giờ", static_cast<uint32_t>(daysHit), 5, "ngày"},
+      {"100", "GIẢI MÃ", "100 từ ôn/tuần", vocab7, 100, "lượt"},
+      {"CPT", "THĂNG TIẾN", "Hàm Captain", static_cast<uint32_t>(rank.level), 5, "hàm"},
+  };
+  int earned = 0;
+  for (const Medal& m : medals) earned += m.cur >= m.target ? 1 : 0;
+
+  char buf[96];
+  drawZenixSubHeader(renderer, "Hồ sơ quân nhân", gHaloStatsPage == 0 ? "RECORD" : "MEDALS");
+  const int tabW = (w - 40) / 2;
+  haloButton(renderer, 16, 62, tabW, 34, "HỒ SƠ", gHaloStatsPage == 0, UI_10_FONT_ID);
+  haloButton(renderer, 24 + tabW, 62, tabW, 34, "HUÂN CHƯƠNG", gHaloStatsPage == 1, UI_10_FONT_ID);
+
+  if (gHaloStatsPage == 0) {
+    // ---- rank card ----
+    haloPanel(renderer, 16, 110, w - 32, 122, "RANK");
+    x4halo::fillChamfer(renderer, 30, 132, 56, 56, 12);
+    x4halo::drawInsignia(renderer, 46, 148, rank.level, false);
+    x4halo::drawText(renderer, 100, 134, rank.name, true, true);
+    snprintf(buf, sizeof(buf), "Cấp %d/8 · %luh%02lu đã đọc", rank.level + 1,
+             static_cast<unsigned long>(st.totalMinutes / 60), static_cast<unsigned long>(st.totalMinutes % 60));
+    renderer.drawText(SMALL_FONT_ID, 100, 166, buf, true);
+    uint32_t filled = 20;
+    if (rank.nextMinutes > st.totalMinutes) {
+      filled = st.totalMinutes * 20 / rank.nextMinutes;
+      const uint32_t left = rank.nextMinutes - st.totalMinutes;
+      snprintf(buf, sizeof(buf), "Còn %luh%02lu để thăng %s", static_cast<unsigned long>(left / 60),
+               static_cast<unsigned long>(left % 60), rank.nextName);
+    } else {
+      snprintf(buf, sizeof(buf), "Đã đạt quân hàm cao nhất");
+    }
+    x4halo::segmentBar(renderer, 30, 194, w - 60, 12, 20, static_cast<int>(filled));
+    renderer.drawText(SMALL_FONT_ID, 30, 210, buf, true);
+
+    // ---- promotion track: all eight ranks, the reached ones solid ----
+    x4halo::drawText(renderer, 16, 246, "PROMOTION TRACK - HOURS");
+    static const char* const kHours[8] = {"0", "2", "5", "10", "25", "50", "100", "200"};
+    for (int i = 0; i < 8; ++i) {
+      const int px = 16 + i * 56, py = 264;
+      if (i <= rank.level) {
+        x4halo::fillChamfer(renderer, px, py, 48, 40, 8);
+        x4halo::drawInsignia(renderer, px + 12, py + 8, i, false);
+      } else {
+        x4halo::frameChamfer(renderer, px, py, 48, 40, 8, i == rank.level + 1 ? 2 : 1);
+        x4halo::drawInsignia(renderer, px + 12, py + 8, i, true);
+      }
+      if (i == rank.level) renderer.fillRect(px + 14, py + 44, 20, 3, true);  // you are here
+      x4halo::drawText(renderer, px + (48 - x4halo::textWidth(kHours[i])) / 2, py + 52, kHours[i]);
+    }
+
+    // ---- daily op ----
+    haloPanel(renderer, 16, 344, w - 32, 100, "DAILY OP");
+    const uint32_t pct = goal > 0 ? std::min<uint32_t>(100, st.todayMinutes * 100 / goal) : 0;
+    snprintf(buf, sizeof(buf), "%lu / %lu phút · %lu trang", static_cast<unsigned long>(st.todayMinutes),
+             static_cast<unsigned long>(goal), static_cast<unsigned long>(st.todayPages));
+    renderer.drawText(UI_12_FONT_ID, 30, 368, buf, true, EpdFontFamily::BOLD);
+    x4halo::segmentBar(renderer, 30, 400, w - 188, 16, 10, static_cast<int>(pct / 10));
+    const char* state = pct >= 100 ? "Hoàn thành" : (pct > 0 ? "Đang làm" : "Chờ lệnh");
+    haloButton(renderer, w - 146, 394, 116, 28, state, pct >= 100, SMALL_FONT_ID);
+    if (st.todayMinutes > 0 && st.todayPages > 0) {
+      const uint32_t ppm10 = st.todayPages * 10UL / st.todayMinutes;
+      snprintf(buf, sizeof(buf), "Tốc độ: %lu.%lu tr/phút · ~%lu WPM", static_cast<unsigned long>(ppm10 / 10),
+               static_cast<unsigned long>(ppm10 % 10),
+               static_cast<unsigned long>(st.todayPages * 250UL / st.todayMinutes));
+      renderer.drawText(SMALL_FONT_ID, 30, 424, buf, true);
+    }
+
+    // ---- weekly op: one cell per day, solid when that day reached the goal ----
+    haloPanel(renderer, 16, 456, w - 32, 86, "WEEKLY OP");
+    snprintf(buf, sizeof(buf), "%d/7 ngày đạt · TB %lu ph/ngày", daysHit, static_cast<unsigned long>(total7 / 7));
+    renderer.drawText(SMALL_FONT_ID, w - 30 - renderer.getTextWidth(SMALL_FONT_ID, buf), 462, buf, true);
+    static const char* const kDays[7] = {"CN", "T2", "T3", "T4", "T5", "T6", "T7"};
+    const time_t nowSec = X4ProRuntime::wallClockNow();
+    const bool rtcOk = X4ProRuntime::isRtcValid(nowSec);
+    int wday = 0;
+    if (rtcOk) {
+      struct tm localTm{};
+      localtime_r(&nowSec, &localTm);
+      wday = localTm.tm_wday % 7;
+    }
+    for (int i = 0; i < 7; ++i) {
+      const int cx = 33 + i * 60;
+      const bool hit = goal > 0 && st.weekMinutes[i] >= goal;
+      if (hit)
+        x4halo::fillChamfer(renderer, cx, 488, 54, 26, 6);
+      else
+        x4halo::frameChamfer(renderer, cx, 488, 54, 26, 6, 1);
+      snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(st.weekMinutes[i]));
+      renderer.drawText(SMALL_FONT_ID, cx + (54 - renderer.getTextWidth(SMALL_FONT_ID, buf)) / 2,
+                        488 + (26 - zenixLineH(renderer, SMALL_FONT_ID)) / 2, buf, !hit);
+      const char* d = rtcOk ? kDays[(wday - (6 - i) + 7) % 7] : (i == 6 ? "Nay" : "-");
+      renderer.drawText(SMALL_FONT_ID, cx + (54 - renderer.getTextWidth(SMALL_FONT_ID, d)) / 2, 518, d, true,
+                        i == 6 ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+    }
+
+    // ---- week log; the goal box is a touch zone (ty 548-596) ----
+    x4halo::drawText(renderer, 16, 563, "WEEK LOG");
+    snprintf(buf, sizeof(buf), "Mục tiêu: %lu phút/ngày  < >", static_cast<unsigned long>(goal));
+    const int gw = renderer.getTextWidth(SMALL_FONT_ID, buf);
+    x4halo::frameChamfer(renderer, w - 24 - gw, 556, gw + 16, lh10 + 12, 6, 1);
+    renderer.drawText(SMALL_FONT_ID, w - 16 - gw, 562, buf, true);
+    uint32_t maxBar = goal > 0 ? goal : 10;
+    for (int i = 0; i < 7; ++i) maxBar = std::max(maxBar, st.weekMinutes[i]);
+    const int baseY = 748, maxH = 128;
+    const int goalY = baseY - static_cast<int>(goal * maxH / maxBar);
+    for (int x = 24; x < w - 24; x += 8) renderer.drawLine(x, goalY, x + 4, goalY, true);
+    renderer.fillRect(24, baseY, w - 48, 2, true);
+    for (int i = 0; i < 7; ++i) {
+      const int bx = 26 + i * 62;
+      const int bh = static_cast<int>(st.weekMinutes[i] * maxH / maxBar);
+      if (bh > 0) x4halo::fillChamfer(renderer, bx, baseY - bh, 44, bh, 8);
+      snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(st.weekMinutes[i]));
+      renderer.drawText(SMALL_FONT_ID, bx + (44 - renderer.getTextWidth(SMALL_FONT_ID, buf)) / 2,
+                        baseY - bh - zenixLineH(renderer, SMALL_FONT_ID), buf, true);
+      const char* d = rtcOk ? kDays[(wday - (6 - i) + 7) % 7] : (i == 6 ? "Nay" : "-");
+      renderer.drawText(SMALL_FONT_ID, bx + (44 - renderer.getTextWidth(SMALL_FONT_ID, d)) / 2, baseY + 8, d, true);
+    }
+    return;
+  }
+
+  // ---- medals page ----
+  const int cw = (w - 40) / 2;
+  for (int i = 0; i < 8; ++i) {
+    const Medal& m = medals[i];
+    const int x = 16 + (i % 2) * (cw + 8), y = 110 + (i / 2) * 106;
+    const bool got = m.cur >= m.target;
+    x4halo::frameChamfer(renderer, x, y, cw, 100, 12, got ? 3 : 1);
+    if (got)
+      x4halo::fillChamfer(renderer, x + 10, y + 12, 58, 52, 10);
+    else
+      x4halo::frameChamfer(renderer, x + 10, y + 12, 58, 52, 10, 2);
+    const bool big = x4halo::textWidth(m.code, true) <= 48;
+    const int tw = x4halo::textWidth(m.code, big);
+    x4halo::drawText(renderer, x + 10 + (58 - tw) / 2, y + 12 + (52 - (big ? 22 : 11)) / 2, m.code, !got, big);
+    renderer.drawText(UI_10_FONT_ID, x + 76, y + 10, m.name, true, EpdFontFamily::BOLD);
+    renderer.drawText(SMALL_FONT_ID, x + 76, y + 34, m.cond, true);
+    if (got) {
+      renderer.drawText(SMALL_FONT_ID, x + 76, y + 52, "ĐÃ ĐẠT", true, EpdFontFamily::BOLD);
+    } else {
+      snprintf(buf, sizeof(buf), "%lu/%lu %s", static_cast<unsigned long>(m.cur), static_cast<unsigned long>(m.target),
+               m.unit);
+      renderer.drawText(SMALL_FONT_ID, x + 76, y + 52, buf, true);
+    }
+    const uint32_t segs = std::min<uint32_t>(10, m.cur * 10 / std::max<uint32_t>(1, m.target));
+    x4halo::segmentBar(renderer, x + 10, y + 78, cw - 20, 12, 10, static_cast<int>(got ? 10 : segs));
+  }
+
+  // lifetime figures
+  x4halo::drawText(renderer, 16, 542, "SERVICE RECORD");
+  snprintf(buf, sizeof(buf), "Đã đạt %d/8 huân chương", earned);
+  renderer.drawText(SMALL_FONT_ID, w - 16 - renderer.getTextWidth(SMALL_FONT_ID, buf), 538, buf, true);
   char vals[6][24];
-  snprintf(vals[0], sizeof(vals[0]), "%lu ngày", static_cast<unsigned long>(X4ProRuntime::currentStreak()));
-  snprintf(vals[1], sizeof(vals[1]), "%lu ngày",
-           static_cast<unsigned long>(std::max<uint32_t>(st.bestStreak, X4ProRuntime::currentStreak())));
-  formatZenixHours(vals[2], sizeof(vals[2]), total7);
+  snprintf(vals[0], sizeof(vals[0]), "%lu ngày", static_cast<unsigned long>(streak));
+  snprintf(vals[1], sizeof(vals[1]), "%lu ngày", static_cast<unsigned long>(bestStreak));
+  formatZenixHours(vals[2], sizeof(vals[2]), st.totalMinutes);
   formatZenixHours(vals[3], sizeof(vals[3]), monthMins);
   formatZenixHours(vals[4], sizeof(vals[4]), yearMins);
   snprintf(vals[5], sizeof(vals[5]), "%u cuốn", static_cast<unsigned>(st.yearBooks));
-  char avgName[32], monthName[32];
-  snprintf(avgName, sizeof(avgName), "TB %lu ph/ngày", static_cast<unsigned long>(total7 / 7));
+  char monthName[32];
   if (st.monthBooks > 0)
     snprintf(monthName, sizeof(monthName), "Tháng · %u cuốn", static_cast<unsigned>(st.monthBooks));
   else
     snprintf(monthName, sizeof(monthName), "Tháng này");
-  const char* kNames[6] = {"Chuỗi ngày", "Kỷ lục", avgName, monthName, "Năm nay", "Sách trong năm"};
-  const int cw = (w - 48) / 3;
+  const char* kNames[6] = {"Chuỗi ngày", "Kỷ lục", "Tổng giờ đọc", monthName, "Năm nay", "Sách trong năm"};
+  const int tcw = (w - 48) / 3;
   for (int i = 0; i < 6; ++i) {
-    const int x = 16 + (i % 3) * (cw + 8), y = 326 + (i / 3) * 76;
-    x4halo::frameChamfer(renderer, x, y, cw, 70, 10, 1);
-    const std::string v = renderer.truncatedText(UI_12_FONT_ID, vals[i], cw - 12, EpdFontFamily::BOLD);
-    const std::string n = renderer.truncatedText(SMALL_FONT_ID, kNames[i], cw - 12);
+    const int x = 16 + (i % 3) * (tcw + 8), y = 562 + (i / 3) * 76;
+    x4halo::frameChamfer(renderer, x, y, tcw, 70, 10, 1);
+    const std::string v = renderer.truncatedText(UI_12_FONT_ID, vals[i], tcw - 12, EpdFontFamily::BOLD);
+    const std::string n = renderer.truncatedText(SMALL_FONT_ID, kNames[i], tcw - 12);
     renderer.drawText(UI_12_FONT_ID,
-                      x + (cw - renderer.getTextWidth(UI_12_FONT_ID, v.c_str(), EpdFontFamily::BOLD)) / 2, y + 12,
+                      x + (tcw - renderer.getTextWidth(UI_12_FONT_ID, v.c_str(), EpdFontFamily::BOLD)) / 2, y + 12,
                       v.c_str(), true, EpdFontFamily::BOLD);
-    renderer.drawText(SMALL_FONT_ID, x + (cw - renderer.getTextWidth(SMALL_FONT_ID, n.c_str())) / 2, y + 16 + lh12,
+    renderer.drawText(SMALL_FONT_ID, x + (tcw - renderer.getTextWidth(SMALL_FONT_ID, n.c_str())) / 2, y + 16 + lh12,
                       n.c_str(), true);
-  }
-
-  // Week log; the goal box keeps the Zenix position so the touch zone is unchanged
-  x4halo::drawText(renderer, 16, 489, "WEEK LOG");
-  snprintf(buf, sizeof(buf), "Mục tiêu: %lu phút/ngày  < >", static_cast<unsigned long>(goal));
-  const int gw = renderer.getTextWidth(SMALL_FONT_ID, buf);
-  x4halo::frameChamfer(renderer, w - 24 - gw, 482, gw + 16, lh10 + 12, 6, 1);
-  renderer.drawText(SMALL_FONT_ID, w - 16 - gw, 488, buf, true);
-  uint32_t maxBar = goal > 0 ? goal : 10;
-  for (int i = 0; i < 7; ++i) maxBar = std::max(maxBar, st.weekMinutes[i]);
-  const int baseY = 738, maxH = 180;
-  const int goalY = baseY - static_cast<int>(goal * maxH / maxBar);
-  for (int x = 24; x < w - 24; x += 8) renderer.drawLine(x, goalY, x + 4, goalY, true);
-  renderer.fillRect(24, baseY, w - 48, 2, true);
-  static const char* kDays[7] = {"CN", "T2", "T3", "T4", "T5", "T6", "T7"};
-  const time_t nowSec = X4ProRuntime::wallClockNow();
-  const bool rtcOk = X4ProRuntime::isRtcValid(nowSec);
-  int wday = 0;
-  if (rtcOk) {
-    struct tm localTm{};
-    localtime_r(&nowSec, &localTm);
-    wday = localTm.tm_wday % 7;
-  }
-  for (int i = 0; i < 7; ++i) {
-    const int bx = 26 + i * 62;
-    const int bh = static_cast<int>(st.weekMinutes[i] * maxH / maxBar);
-    if (bh > 0) x4halo::fillChamfer(renderer, bx, baseY - bh, 44, bh, 8);
-    snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(st.weekMinutes[i]));
-    renderer.drawText(SMALL_FONT_ID, bx + (44 - renderer.getTextWidth(SMALL_FONT_ID, buf)) / 2, baseY - bh - lh10, buf,
-                      true);
-    const char* d = rtcOk ? kDays[(wday - (6 - i) + 7) % 7] : (i == 6 ? "Nay" : "-");
-    renderer.drawText(SMALL_FONT_ID, bx + (44 - renderer.getTextWidth(SMALL_FONT_ID, d)) / 2, baseY + 8, d, true);
   }
 }
 
@@ -4604,6 +4706,7 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
       requestUpdate();
     } else if (row == 3) {
       zenixView = ZenixView::Stats;
+      gHaloStatsPage = 0;
       requestUpdate();
     } else {
       zenixMoreOpen = true;
@@ -4620,6 +4723,7 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
     } else if (tab == 1) {
       zenixMoreOpen = false;
       zenixView = ZenixView::Stats;
+      gHaloStatsPage = 0;
       requestUpdate();
     } else if (tab == 2) {
       zenixMoreOpen = false;
@@ -4650,8 +4754,15 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
   }
 
   if (zenixView == ZenixView::Stats) {
+    if (isHaloTheme() && ty >= 60 && ty <= 98) {
+      haptic_feedback::touchAction();
+      gHaloStatsPage = tx >= w / 2 ? 1 : 0;
+      requestUpdate();
+      return true;
+    }
     // "Mục tiêu" box: right half goes up, left part of the box goes down
-    if (ty >= 472 && ty <= 516 && tx >= w / 3) {
+    const bool onGoalBox = isHaloTheme() ? (gHaloStatsPage == 0 && ty >= 548 && ty <= 596) : (ty >= 472 && ty <= 516);
+    if (onGoalBox && tx >= w / 3) {
       haptic_feedback::touchAction();
       {
         RenderLock lock;
@@ -5061,6 +5172,11 @@ bool HomeActivity::handleZenixButtons() {
           gZenixRecentFocus = onPage(page) - 1;
         }
       }
+      requestUpdate();
+      return true;
+    }
+    if (ok && zenixView == ZenixView::Stats && isHaloTheme()) {
+      gHaloStatsPage ^= 1;
       requestUpdate();
       return true;
     }
