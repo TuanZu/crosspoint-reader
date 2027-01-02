@@ -3121,6 +3121,14 @@ void HomeActivity::renderHaloStats() {
   const char* state = pct >= 100 ? "Hoàn thành" : (pct > 0 ? "Đang làm" : "Chờ lệnh");
   haloButton(renderer, w - 112, 262, 84, 28, state, pct >= 100, SMALL_FONT_ID);
 
+  if (st.todayMinutes > 0 && st.todayPages > 0) {
+    const uint32_t ppm10 = st.todayPages * 10UL / st.todayMinutes;
+    snprintf(buf, sizeof(buf), "Tốc độ: %lu.%lu tr/phút · ~%lu WPM", static_cast<unsigned long>(ppm10 / 10),
+             static_cast<unsigned long>(ppm10 % 10),
+             static_cast<unsigned long>(st.todayPages * 250UL / st.todayMinutes));
+    renderer.drawText(SMALL_FONT_ID, 30, 285, buf, true);
+  }
+
   // Service medals
   uint32_t total7 = 0;
   for (int i = 0; i < 7; ++i) total7 += st.weekMinutes[i];
@@ -3134,7 +3142,13 @@ void HomeActivity::renderHaloStats() {
   formatZenixHours(vals[3], sizeof(vals[3]), monthMins);
   formatZenixHours(vals[4], sizeof(vals[4]), yearMins);
   snprintf(vals[5], sizeof(vals[5]), "%u cuốn", static_cast<unsigned>(st.yearBooks));
-  static const char* kNames[6] = {"Chuỗi ngày", "Kỷ lục", "7 ngày", "Tháng này", "Năm nay", "Sách trong năm"};
+  char avgName[32], monthName[32];
+  snprintf(avgName, sizeof(avgName), "TB %lu ph/ngày", static_cast<unsigned long>(total7 / 7));
+  if (st.monthBooks > 0)
+    snprintf(monthName, sizeof(monthName), "Tháng · %u cuốn", static_cast<unsigned>(st.monthBooks));
+  else
+    snprintf(monthName, sizeof(monthName), "Tháng này");
+  const char* kNames[6] = {"Chuỗi ngày", "Kỷ lục", avgName, monthName, "Năm nay", "Sách trong năm"};
   const int cw = (w - 48) / 3;
   for (int i = 0; i < 6; ++i) {
     const int x = 16 + (i % 3) * (cw + 8), y = 314 + (i / 3) * 76;
