@@ -621,7 +621,8 @@ HaloPopupLayout haloPopupLayout(const int screenW, const int screenH) {
   HaloPopupLayout p{};
   p.x = 8;
   p.w = screenW - 16;
-  p.h = 514;
+  // Without the "Nên đọc" shelf the popup shrinks to the covers instead of leaving a blank block
+  p.h = X4ProRuntime::state().homeSuggest ? 514 : 312;
   p.y = screenH - p.h - 12;
   p.tabY = p.y + 14;
   p.tabW = 118;
@@ -4263,6 +4264,11 @@ void HomeActivity::renderHaloRecentPopup() {
   for (size_t i = 0; i < shelf.size() && i < 4; ++i) {
     const int cx = p.coverX(i);
     drawZenixBitmapCover(shelf[i].coverBmpPath, cx, p.coverY, 104, 156, shelf[i].title);
+    // Slot number on the cover corner, like the Armory tiles
+    char slotNo[4];
+    snprintf(slotNo, sizeof(slotNo), "%02d", static_cast<int>(i) + 1);
+    x4halo::fillChamfer(renderer, cx, p.coverY, 32, 22, 5);
+    x4halo::drawText(renderer, cx + 7, p.coverY + 5, slotNo, false);
     if (!zenixFavTab && gZenixPopupProgress[i] >= 0) {
       const int pct = std::clamp(gZenixPopupProgress[i], 0, 100);
       x4halo::segmentBar(renderer, cx, p.coverY + 164, 104, 10, 5, pct / 20);
