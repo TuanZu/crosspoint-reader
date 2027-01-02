@@ -3132,37 +3132,37 @@ void HomeActivity::renderHaloArsenal() {
   }
   const bool plugins = slotItem() == HomeMenuItem::PLUGINS;
   const char* names[kHaloActionCount] = {"Truyền tệp",
-                                        "Lịch sử tra từ",
-                                        "Pomodoro",
-                                        "Trích dẫn",
-                                        "Thời tiết",
-                                        "Sao lưu",
-                                        "Cài đặt",
-                                        "Hiện thời tiết",
-                                        "Gợi ý Nên đọc",
-                                        "Nhắc chỗ đọc",
-                                        "Gần đây",
-                                        "Duyệt tệp",
-                                        plugins ? "Tiện ích" : "Kho sách"};
+                                         "Lịch sử tra từ",
+                                         "Pomodoro",
+                                         "Trích dẫn",
+                                         "Thời tiết",
+                                         "Sao lưu",
+                                         "Cài đặt",
+                                         "Hiện thời tiết",
+                                         "Gợi ý Nên đọc",
+                                         "Nhắc chỗ đọc",
+                                         "Gần đây",
+                                         "Duyệt tệp",
+                                         plugins ? "Tiện ích" : "Kho sách"};
   const std::string values[kHaloActionCount] = {"Qua Wi-Fi",
-                                               "Từ đã tra",
-                                               pomo,
-                                               quote,
-                                               weatherValue,
-                                               "Khôi phục",
-                                               "Hệ thống",
-                                               st.homeWeather ? "Đang bật" : "Đang tắt",
-                                               st.homeSuggest ? "Đang bật" : "Đang tắt",
-                                               st.readerRecap ? "Đang bật" : "Đang tắt",
-                                               "Đang đọc · Yêu thích",
-                                               "Thẻ nhớ",
-                                               plugins ? "Ứng dụng mở rộng" : "Tải sách online"};
+                                                "Từ đã tra",
+                                                pomo,
+                                                quote,
+                                                weatherValue,
+                                                "Khôi phục",
+                                                "Hệ thống",
+                                                st.homeWeather ? "Đang bật" : "Đang tắt",
+                                                st.homeSuggest ? "Đang bật" : "Đang tắt",
+                                                st.readerRecap ? "Đang bật" : "Đang tắt",
+                                                "Đang đọc · Yêu thích",
+                                                "Thẻ nhớ",
+                                                plugins ? "Ứng dụng mở rộng" : "Tải sách online"};
   const bool tight = tiles > kHaloTightOver;
   for (int i = 0; i < tiles; ++i) {
     const int id = kHaloArsenal[i];
     const Rect r = haloTileRect(w, i, tiles);
-    const bool on = (id == 7 && st.homeWeather) || (id == 9 && st.readerRecap) ||
-                    (id == 2 && st.pomoRunning && st.pomoMinutes > 0);
+    const bool on =
+        (id == 7 && st.homeWeather) || (id == 9 && st.readerRecap) || (id == 2 && st.pomoRunning && st.pomoMinutes > 0);
     x4halo::frameChamfer(renderer, r.x, r.y, r.width, r.height, 12, 2);
     // status lamp: solid when the module is switched on
     x4halo::fillChamfer(renderer, r.x + r.width - 26, r.y + 10, 14, 14, 4);
