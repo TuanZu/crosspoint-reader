@@ -977,8 +977,6 @@ bool EpubReaderActivity::maybeShowRecap() {
 }
 
 void EpubReaderActivity::loop() {
-  if (gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity()) {
-  }
   X4ProRuntime::tickPomodoro(millis());
   if (X4ProRuntime::pomodoroNotice() != 0) {
     X4ProRuntime::pomodoroNotice() = 0;
