@@ -2019,15 +2019,9 @@ void HomeActivity::renderHaloHome() {
   x4halo::drawInsignia(renderer, rankX, 14, rank.level, false);
   x4halo::drawText(renderer, rankX + 32, 20, rank.name, false);
 
-  // 2) Artwork from the SD card, with a tactical grid when there is none
-  constexpr int kHeroBottom = kHaloHeaderH + kHaloHeroH;
+  // 2) Artwork from the SD card
   if (!x4halo::drawDitheredBmp(renderer, "/.crosspoint/themes/halo/home-hero.bmp", 0, kHaloHeaderH, w, kHaloHeroH) &&
       !x4halo::drawDitheredBmp(renderer, "/themes/halo/home-hero.bmp", 0, kHaloHeaderH, w, kHaloHeroH)) {
-    for (int gx = 40; gx < w; gx += 40) renderer.drawLine(gx, kHaloHeaderH, gx, kHeroBottom, true);
-    for (int gy = kHaloHeaderH + 40; gy < kHeroBottom; gy += 40) renderer.drawLine(0, gy, w, gy, true);
-    x4halo::fillChamfer(renderer, 60, 178, w - 120, 110, 14, false);
-    x4halo::frameChamfer(renderer, 60, 178, w - 120, 110, 14, 2);
-    x4halo::drawText(renderer, (w - x4halo::textWidth("HALO", true)) / 2, 196, "HALO", true, true);
     renderer.drawCenteredText(SMALL_FONT_ID, 238, "Chép home-hero.bmp vào", true);
     renderer.drawCenteredText(SMALL_FONT_ID, 258, "/.crosspoint/themes/halo/", true);
   }

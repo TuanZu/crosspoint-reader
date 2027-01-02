@@ -1695,7 +1695,10 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
         const int percent = shownProgress(bookPath);
         if (percent >= 0) {
           std::string& value = winValues[static_cast<size_t>(rows)];
-          value = percent >= 100 ? std::string("Xong") : std::to_string(percent) + "%";
+          if (hudTabs())
+            value = percent >= 100 ? std::string("Hoàn thành") : "NV " + std::to_string(percent) + "%";
+          else
+            value = percent >= 100 ? std::string("Xong") : std::to_string(percent) + "%";
           item.value = value.c_str();
         }
       }
@@ -1819,6 +1822,8 @@ void LibraryListActivity::drawPositionReadout() const {
   const int y = area.y + area.height - metrics.buttonHintsHeight - renderer.getLineHeight(SMALL_FONT_ID);
   renderer.drawText(SMALL_FONT_ID, x, y, buf, true);
 }
+
+bool LibraryListActivity::hudTabs() const { return SETTINGS.uiTheme == CrossPointSettings::UI_THEME::HALO; }
 
 const char* LibraryListActivity::headerTitle() const {
   if (!headerSearchTitle.empty()) return headerSearchTitle.c_str();

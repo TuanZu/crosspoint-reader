@@ -40,6 +40,8 @@ class UiTabListActivity : public UiListActivity {
   // Confirm on the tab bar should do). Subclass owns wrap and any per-switch
   // state reset, and requests the update.
   virtual void stepTab(int direction) = 0;
+  // Square, solid-black active tab (Halo HUD look)
+  virtual bool hudTabs() const { return false; }
   // The two tab screens disagree on press-vs-release and Back semantics, so
   // there is no shared default.
   bool handleButtons() override = 0;

@@ -174,6 +174,12 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
     tabStyles.selected.foreground = fui::Paint::solid(fui::Color::Black);
     tabProps.selectedUnderline = 2;
   }
+  if (hudTabs()) {
+    tabStyles.selected.background = fui::Paint::solid(fui::Color::Black);
+    tabStyles.selected.foreground = fui::Paint::solid(fui::Color::White);
+    tabStyles.selected.radius = 0;
+    tabProps.selectedUnderline = 0;
+  }
   // Focus/flash states keep the pill instead of falling back to an unset
   // (blank) style.
   tabStyles.focused = tabStyles.selected;
@@ -210,7 +216,7 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
       const int16_t slotX = static_cast<int16_t>(slotsRect.x + i * (slotW + gap));
       const int16_t ix = static_cast<int16_t>(slotX + (slotW - 24) / 2);
       const int16_t iy = static_cast<int16_t>(slotsRect.y + (slotsRect.height - 24) / 2);
-      const bool invert = (activeTab() == i) && (tabsFocused || metrics.tabPillFullSlot);
+      const bool invert = (activeTab() == i) && (tabsFocused || metrics.tabPillFullSlot || hudTabs());
       const fui::Paint ink = fui::Paint::solid(invert ? fui::Color::White : fui::Color::Black);
       for (int y = 0; y < 24; ++y) {
         const uint32_t row = rows[y];
