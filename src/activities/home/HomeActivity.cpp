@@ -902,6 +902,16 @@ static int zenixWideFitHeight(const std::string& coverPath, const int w, const i
   return fitH;
 }
 
+// Tile order of the Arsenal grid; values are the action ids of the More menu.
+static constexpr int kHaloArsenalCount = 12;
+static constexpr int kHaloArsenal[kHaloArsenalCount] = {10, 11, 0, 5, 1, 3, 2, 4, 7, 9, 8, 6};
+static constexpr int kHaloTileH = 96, kHaloTileStep = 102, kHaloArsenalY = 66;
+
+static Rect haloTileRect(const int screenW, const int i) {
+  const int tw = (screenW - 40) / 2;
+  return Rect{14 + (i % 2) * (tw + 12), kHaloArsenalY + 44 + (i / 2) * kHaloTileStep, tw, kHaloTileH};
+}
+
 void HomeActivity::render(RenderLock&&) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
@@ -3057,16 +3067,6 @@ static void formatZenixHours(char* buf, size_t n, uint32_t mins) {
 }
 
 // ---------------- HALO sub-screens (Stats / Vocab / Records / Arsenal) ----------------
-// Tile order of the Arsenal grid; values are the action ids of the More menu.
-static constexpr int kHaloArsenalCount = 12;
-static constexpr int kHaloArsenal[kHaloArsenalCount] = {10, 11, 0, 5, 1, 3, 2, 4, 7, 9, 8, 6};
-static constexpr int kHaloTileH = 96, kHaloTileStep = 102, kHaloArsenalY = 66;
-
-static Rect haloTileRect(const int screenW, const int i) {
-  const int tw = (screenW - 40) / 2;
-  return Rect{14 + (i % 2) * (tw + 12), kHaloArsenalY + 44 + (i / 2) * kHaloTileStep, tw, kHaloTileH};
-}
-
 static void haloPanel(const GfxRenderer& renderer, const int x, const int y, const int w, const int h,
                       const char* tag) {
   x4halo::frameChamfer(renderer, x, y, w, h, 12, 2);
