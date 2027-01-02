@@ -58,6 +58,7 @@ class LibraryListActivity final : public UiTabListActivity {
   freeink::ui::TabIndicator tabIndicator(int index) const override;
   void onTabAction(int index) override;
   void stepTab(int direction) override;
+  bool hudTabs() const override;
   bool handleCustomInput() override;
   bool handleButtons() override;
   void navigateButtons() override;

@@ -27,6 +27,8 @@
 #include "components/CatalogScreens.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
+#include "CrossPointSettings.h"
+#include "custom/x4pro_halo.h"
 #include "components/icons/customListIcons.h"
 #include "components/icons/listIcons.h"
 #include "components/icons/search32.h"
@@ -1634,6 +1636,22 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   // rows edge-to-edge.
   props.rowGap = std::max<int16_t>(screen.theme().listRowGap, 6);
   props.headerUnderline = false;
+  if (hudTabs()) {
+    // Halo HUD: square framed rows, the selected row fills solid black
+    fui::StyleSet rows;
+    rows.explicitlySet = true;
+    rows.normal.foreground = fui::Paint::solid(fui::Color::Black);
+    rows.normal.border = fui::Paint::solid(fui::Color::Black);
+    rows.normal.borderWidth = 1;
+    rows.normal.radius = 0;
+    rows.selected.background = fui::Paint::solid(fui::Color::Black);
+    rows.selected.foreground = fui::Paint::solid(fui::Color::White);
+    rows.selected.radius = 0;
+    rows.focused = rows.selected;
+    rows.active = rows.selected;
+    props.rowStyles = rows;
+    props.rowRadius = 0;
+  }
   syncTabListViewport(screen, props);
 
   // Keep one extra entry in the reusable window for a clipped trailing row.
@@ -1693,7 +1711,10 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
         const int percent = shownProgress(bookPath);
         if (percent >= 0) {
           std::string& value = winValues[static_cast<size_t>(rows)];
-          value = percent >= 100 ? std::string("Xong") : std::to_string(percent) + "%";
+          if (hudTabs())
+            value = percent >= 100 ? std::string("Hoàn thành") : "NV " + std::to_string(percent) + "%";
+          else
+            value = percent >= 100 ? std::string("Xong") : std::to_string(percent) + "%";
           item.value = value.c_str();
         }
       }
@@ -1818,11 +1839,14 @@ void LibraryListActivity::drawPositionReadout() const {
   renderer.drawText(SMALL_FONT_ID, x, y, buf, true);
 }
 
+bool LibraryListActivity::hudTabs() const { return SETTINGS.uiTheme == CrossPointSettings::UI_THEME::HALO; }
+
 const char* LibraryListActivity::headerTitle() const {
   if (!headerSearchTitle.empty()) return headerSearchTitle.c_str();
   if (genreView() && selectedGenre >= 0 && selectedGenre < static_cast<int>(genreNames.size()))
     return genreNames[selectedGenre].c_str();
   if (folderView() && !folderTitle.empty()) return folderTitle.c_str();
+  if (!degraded && SETTINGS.uiTheme == CrossPointSettings::UI_THEME::HALO) return "Kho dữ liệu";
   return degraded ? tr(STR_LIBRARY_TITLE_UNSORTED) : tr(STR_LIBRARY);
 }
 
@@ -1860,6 +1884,20 @@ void LibraryListActivity::render(RenderLock&& lock) {
 }
 
 void LibraryListActivity::drawFooter() {
+  if (SETTINGS.uiTheme == CrossPointSettings::UI_THEME::HALO) {
+    const auto& m = UITheme::getInstance().getMetrics();
+    x4halo::frameChamfer(renderer, 2, m.topPadding + 1, renderer.getScreenWidth() - 4, m.headerHeight - 2, 14, 2);
+    const int total = listCount();
+    if (total > 0 && mappedInput.hasTouch()) {
+      const Rect area = UITheme::getContentArea(renderer);
+      const int by = area.y + area.height - m.buttonHintsHeight - renderer.getLineHeight(SMALL_FONT_ID);
+      const int reserve = renderer.getTextWidth(SMALL_FONT_ID, "0000/0000 books") + 2 * SIDE_PADDING;
+      const int barW = renderer.getScreenWidth() - SIDE_PADDING - reserve;
+      if (barW > 60) {
+        x4halo::segmentBar(renderer, SIDE_PADDING, by + 2, barW, 10, 12, (selectedEntry() + 1) * 12 / total);
+      }
+    }
+  }
   drawPositionReadout();
   drawHoldHelp();
 

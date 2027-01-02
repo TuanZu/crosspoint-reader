@@ -963,6 +963,40 @@ static int zenixWideFitHeight(const std::string& coverPath, const int w, const i
   return fitH;
 }
 
+// Tile order of the Arsenal grid; values are the action ids of the More menu.
+static constexpr int kHaloArsenalCount = 12;
+static constexpr int kHaloArsenal[kHaloArsenalCount] = {10, 11, 0, 5, 1, 3, 2, 4, 7, 9, 8, 6};
+static constexpr int kHaloTileH = 96, kHaloTileStep = 102, kHaloArsenalY = 66;
+
+static Rect haloTileRect(const int screenW, const int i) {
+  const int tw = (screenW - 40) / 2;
+  return Rect{14 + (i % 2) * (tw + 12), kHaloArsenalY + 44 + (i / 2) * kHaloTileStep, tw, kHaloTileH};
+}
+
+static int gZenixRecentFocus = -1;
+
+static void zFrame(const GfxRenderer& renderer, const int x, const int y, const int w, const int h, const int thick,
+                   const int r, const bool ink) {
+  if (isHaloTheme())
+    x4halo::frameChamfer(renderer, x, y, w, h, std::min(r, 14), thick, ink);
+  else
+    renderer.drawRoundedRect(x, y, w, h, thick, r, ink);
+}
+
+static void zFill(const GfxRenderer& renderer, const int x, const int y, const int w, const int h, const int r,
+                  const Color c) {
+  if (isHaloTheme())
+    x4halo::fillChamfer(renderer, x, y, w, h, std::min(r, 14), c == Color::Black);
+  else
+    renderer.fillRoundedRect(x, y, w, h, r, c);
+}
+
+// Black tab with white capitals that sits on a frame edge.
+static void haloTag(const GfxRenderer& renderer, const int x, const int y, const char* tag) {
+  x4halo::fillChamfer(renderer, x, y - 4, x4halo::textWidth(tag) + 24, 23, 5);
+  x4halo::drawText(renderer, x + 12, y + 1, tag, false);
+}
+
 void HomeActivity::render(RenderLock&&) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
@@ -999,7 +1033,9 @@ void HomeActivity::render(RenderLock&&) {
       const int px = gZenixBookMenuX, py = gZenixBookMenuY;
       const int hdrH = 48, rowH = 52;
       const bool isFav = X4ProRuntime::isFavoriteBook(gZenixBookMenuPath);
-      drawZenixPanel(renderer, px, py, pw, ph);
+      zFill(renderer, px + 3, py + 3, pw, ph, 14, Color::Black);
+      zFill(renderer, px, py, pw, ph, 14, Color::White);
+      zFrame(renderer, px, py, pw, ph, 2, 14, true);
       const std::string tShort =
           renderer.truncatedText(UI_12_FONT_ID, gZenixBookMenuTitle.c_str(), pw - 32, EpdFontFamily::BOLD);
       renderer.drawText(UI_12_FONT_ID, px + 16, py + (hdrH - zenixLineH(renderer, UI_12_FONT_ID)) / 2, tShort.c_str(),
@@ -1021,7 +1057,7 @@ void HomeActivity::render(RenderLock&&) {
           renderer.drawRect(ix + 7, icy + 1, 7, 12, true);
         } else {
           const int cx = px + 26, cy = iy + rowH / 2;
-          renderer.drawRoundedRect(cx - 8, cy - 8, 16, 16, 1, 8, true);
+          zFrame(renderer, cx - 8, cy - 8, 16, 16, 1, 8, true);
           renderer.drawLine(cx - 4, cy - 4, cx + 4, cy + 4, true);
           renderer.drawLine(cx + 4, cy - 4, cx - 4, cy + 4, true);
         }
@@ -1034,7 +1070,9 @@ void HomeActivity::render(RenderLock&&) {
       const int ph = 540;
       const int px = 32;
       const int py = 120;
-      drawZenixPanel(renderer, px, py, pw, ph);
+      zFill(renderer, px + 3, py + 3, pw, ph, 14, Color::Black);
+      zFill(renderer, px, py, pw, ph, 14, Color::White);
+      zFrame(renderer, px, py, pw, ph, 2, 14, true);
       renderer.drawText(UI_12_FONT_ID, px + 20, py + 14, "Lịch sử tra từ", true, EpdFontFamily::BOLD);
       renderer.drawLine(px + 12, py + 52, px + pw - 12, py + 52, true);
       const auto hist = X4ProRuntime::loadDictHistory(12);
@@ -1052,11 +1090,11 @@ void HomeActivity::render(RenderLock&&) {
       }
       const int btnY = py + ph - 64;
       const int btnW = (pw - 52) / 2;
-      renderer.drawRoundedRect(px + 20, btnY, btnW, 48, 2, 10, true);
+      zFrame(renderer, px + 20, btnY, btnW, 48, 2, 10, true);
       const char* clrLbl = gZenixClearArmed ? "Chạm để xác nhận" : "Xóa lịch sử";
       renderer.drawText(UI_10_FONT_ID, px + 20 + (btnW - renderer.getTextWidth(UI_10_FONT_ID, clrLbl)) / 2,
                         btnY + (48 - zenixLineH(renderer, UI_10_FONT_ID)) / 2, clrLbl, true);
-      renderer.fillRoundedRect(px + 32 + btnW, btnY, btnW, 48, 10, Color::Black);
+      zFill(renderer, px + 32 + btnW, btnY, btnW, 48, 10, Color::Black);
       const char* closeLbl = "Đóng";
       renderer.drawText(UI_10_FONT_ID, px + 32 + btnW + (btnW - renderer.getTextWidth(UI_10_FONT_ID, closeLbl)) / 2,
                         btnY + (48 - zenixLineH(renderer, UI_10_FONT_ID)) / 2, closeLbl, false);
@@ -1067,13 +1105,8 @@ void HomeActivity::render(RenderLock&&) {
         const int th = 42;
         const int tx = 24;
         const int ty = pageHeight - 74 - th - 12;
-        if (isHaloTheme()) {
-          x4halo::fillChamfer(renderer, tx, ty, tw, th, 10);
-          x4halo::frameChamfer(renderer, tx + 2, ty + 2, tw - 4, th - 4, 8, 1, false);
-        } else {
-          renderer.fillRoundedRect(tx, ty, tw, th, 10, Color::Black);
-          renderer.drawRoundedRect(tx, ty, tw, th, 2, 10, false);
-        }
+        zFill(renderer, tx, ty, tw, th, 10, Color::Black);
+        zFrame(renderer, tx, ty, tw, th, 2, 10, false);
         const std::string tShort = renderer.truncatedText(UI_10_FONT_ID, gZenixToast.c_str(), tw - 24);
         const int lw = renderer.getTextWidth(UI_10_FONT_ID, tShort.c_str());
         const int lh = zenixLineH(renderer, UI_10_FONT_ID);
@@ -1095,6 +1128,12 @@ void HomeActivity::render(RenderLock&&) {
       for (int i = 0; i < 3; ++i) addTarget(gZenixBookMenuX + 6, gZenixBookMenuY + 48 + i * 52 + 3, 284, 46);
     } else if (zenixMoreOpen && (zenixView == ZenixView::Dashboard || zenixView == ZenixView::Vocab)) {
       gZenixTargetMode = 1;
+      if (isHaloTheme()) {
+        for (int i = 0; i < kHaloArsenalCount; ++i) {
+          const Rect r = haloTileRect(pageWidth, i);
+          addTarget(r.x, r.y, r.width, r.height);
+        }
+      } else
       for (int i = 0; i < 11; ++i) addTarget(pageWidth - 350 + 6, pageHeight - 66 - 598 + 12 + i * 52 + 1, 324, 50);
     } else if (gZenixRecentPopup && zenixView == ZenixView::Dashboard) {
       gZenixTargetMode = 3;
@@ -2083,15 +2122,9 @@ void HomeActivity::renderHaloHome() {
   x4halo::drawInsignia(renderer, rankX, 14, rank.level, false);
   x4halo::drawText(renderer, rankX + 32, 20, rank.name, false);
 
-  // 2) Artwork from the SD card, with a tactical grid when there is none
-  constexpr int kHeroBottom = kHaloHeaderH + kHaloHeroH;
+  // 2) Artwork from the SD card
   if (!x4halo::drawDitheredBmp(renderer, "/.crosspoint/themes/halo/home-hero.bmp", 0, kHaloHeaderH, w, kHaloHeroH) &&
       !x4halo::drawDitheredBmp(renderer, "/themes/halo/home-hero.bmp", 0, kHaloHeaderH, w, kHaloHeroH)) {
-    for (int gx = 40; gx < w; gx += 40) renderer.drawLine(gx, kHaloHeaderH, gx, kHeroBottom, true);
-    for (int gy = kHaloHeaderH + 40; gy < kHeroBottom; gy += 40) renderer.drawLine(0, gy, w, gy, true);
-    x4halo::fillChamfer(renderer, 60, 178, w - 120, 110, 14, false);
-    x4halo::frameChamfer(renderer, 60, 178, w - 120, 110, 14, 2);
-    x4halo::drawText(renderer, (w - x4halo::textWidth("HALO", true)) / 2, 196, "HALO", true, true);
     renderer.drawCenteredText(SMALL_FONT_ID, 238, "Chép home-hero.bmp vào", true);
     renderer.drawCenteredText(SMALL_FONT_ID, 258, "/.crosspoint/themes/halo/", true);
   }
@@ -2856,7 +2889,268 @@ static void formatZenixHours(char* buf, size_t n, uint32_t mins) {
   }
 }
 
+// ---------------- HALO sub-screens (Stats / Vocab / Records / Arsenal) ----------------
+static void haloPanel(const GfxRenderer& renderer, const int x, const int y, const int w, const int h,
+                      const char* tag) {
+  x4halo::frameChamfer(renderer, x, y, w, h, 12, 2);
+  if (tag == nullptr) return;
+  const int tw = x4halo::textWidth(tag) + 24;
+  x4halo::fillChamfer(renderer, x + 14, y - 4, tw, 23, 5);
+  x4halo::drawText(renderer, x + 26, y + 1, tag, false);
+}
+
+static void haloButton(const GfxRenderer& renderer, const int x, const int y, const int w, const int h,
+                       const char* label, const bool filled, const int font) {
+  if (filled)
+    x4halo::fillChamfer(renderer, x, y, w, h, 12);
+  else
+    x4halo::frameChamfer(renderer, x, y, w, h, 12, 2);
+  const std::string t = renderer.truncatedText(font, label, w - 16, EpdFontFamily::BOLD);
+  renderer.drawText(font, x + (w - renderer.getTextWidth(font, t.c_str(), EpdFontFamily::BOLD)) / 2,
+                    y + (h - zenixLineH(renderer, font)) / 2, t.c_str(), !filled, EpdFontFamily::BOLD);
+}
+
+void HomeActivity::renderHaloStats() {
+  const int w = renderer.getScreenWidth();
+  const auto& st = X4ProRuntime::state();
+  const x4halo::Rank rank = x4halo::rankFor(st.totalMinutes);
+  const int lh10 = zenixLineH(renderer, UI_10_FONT_ID);
+  const int lh12 = zenixLineH(renderer, UI_12_FONT_ID);
+  drawZenixSubHeader(renderer, "Hồ sơ quân nhân", "RECORD");
+
+  // Rank card and the road to the next promotion
+  haloPanel(renderer, 16, 66, w - 32, 132, "RANK");
+  x4halo::fillChamfer(renderer, 30, 94, 48, 48, 10);
+  x4halo::drawInsignia(renderer, 42, 106, rank.level, false);
+  x4halo::drawText(renderer, 92, 100, rank.name, true, true);
+  char buf[96];
+  snprintf(buf, sizeof(buf), "Cấp %d/8 · %luh%02lu đã đọc", rank.level + 1,
+           static_cast<unsigned long>(st.totalMinutes / 60), static_cast<unsigned long>(st.totalMinutes % 60));
+  renderer.drawText(SMALL_FONT_ID, 92, 130, buf, true);
+  uint32_t filled = 20;
+  if (rank.nextMinutes > st.totalMinutes) {
+    filled = st.totalMinutes * 20 / rank.nextMinutes;
+    const uint32_t left = rank.nextMinutes - st.totalMinutes;
+    snprintf(buf, sizeof(buf), "Còn %luh%02lu để thăng %s", static_cast<unsigned long>(left / 60),
+             static_cast<unsigned long>(left % 60), rank.nextName);
+  } else {
+    snprintf(buf, sizeof(buf), "Đã đạt quân hàm cao nhất");
+  }
+  x4halo::segmentBar(renderer, 30, 152, w - 60, 12, 20, static_cast<int>(filled));
+  renderer.drawText(SMALL_FONT_ID, 30, 172, buf, true);
+
+  // Today's mission
+  haloPanel(renderer, 16, 212, w - 32, 92, "DAILY MISSION");
+  const uint32_t goal = st.dailyGoalMinutes;
+  const uint32_t pct = goal > 0 ? std::min<uint32_t>(100, st.todayMinutes * 100 / goal) : 0;
+  snprintf(buf, sizeof(buf), "%lu / %lu phút · %lu trang", static_cast<unsigned long>(st.todayMinutes),
+           static_cast<unsigned long>(goal), static_cast<unsigned long>(st.todayPages));
+  renderer.drawText(UI_12_FONT_ID, 30, 236, buf, true, EpdFontFamily::BOLD);
+  x4halo::segmentBar(renderer, 30, 268, w - 150, 16, 10, static_cast<int>(pct / 10));
+  const char* state = pct >= 100 ? "Hoàn thành" : (pct > 0 ? "Đang làm" : "Chờ lệnh");
+  haloButton(renderer, w - 112, 262, 84, 28, state, pct >= 100, SMALL_FONT_ID);
+
+  if (st.todayMinutes > 0 && st.todayPages > 0) {
+    const uint32_t ppm10 = st.todayPages * 10UL / st.todayMinutes;
+    snprintf(buf, sizeof(buf), "Tốc độ: %lu.%lu tr/phút · ~%lu WPM", static_cast<unsigned long>(ppm10 / 10),
+             static_cast<unsigned long>(ppm10 % 10),
+             static_cast<unsigned long>(st.todayPages * 250UL / st.todayMinutes));
+    renderer.drawText(SMALL_FONT_ID, 30, 285, buf, true);
+  }
+
+  // Service medals
+  uint32_t total7 = 0;
+  for (int i = 0; i < 7; ++i) total7 += st.weekMinutes[i];
+  const uint32_t monthMins = std::max(st.monthMinutes, total7);
+  const uint32_t yearMins = std::max(st.yearMinutes, monthMins);
+  char vals[6][24];
+  snprintf(vals[0], sizeof(vals[0]), "%lu ngày", static_cast<unsigned long>(X4ProRuntime::currentStreak()));
+  snprintf(vals[1], sizeof(vals[1]), "%lu ngày",
+           static_cast<unsigned long>(std::max<uint32_t>(st.bestStreak, X4ProRuntime::currentStreak())));
+  formatZenixHours(vals[2], sizeof(vals[2]), total7);
+  formatZenixHours(vals[3], sizeof(vals[3]), monthMins);
+  formatZenixHours(vals[4], sizeof(vals[4]), yearMins);
+  snprintf(vals[5], sizeof(vals[5]), "%u cuốn", static_cast<unsigned>(st.yearBooks));
+  char avgName[32], monthName[32];
+  snprintf(avgName, sizeof(avgName), "TB %lu ph/ngày", static_cast<unsigned long>(total7 / 7));
+  if (st.monthBooks > 0)
+    snprintf(monthName, sizeof(monthName), "Tháng · %u cuốn", static_cast<unsigned>(st.monthBooks));
+  else
+    snprintf(monthName, sizeof(monthName), "Tháng này");
+  const char* kNames[6] = {"Chuỗi ngày", "Kỷ lục", avgName, monthName, "Năm nay", "Sách trong năm"};
+  const int cw = (w - 48) / 3;
+  for (int i = 0; i < 6; ++i) {
+    const int x = 16 + (i % 3) * (cw + 8), y = 314 + (i / 3) * 76;
+    x4halo::frameChamfer(renderer, x, y, cw, 70, 10, 1);
+    const std::string v = renderer.truncatedText(UI_12_FONT_ID, vals[i], cw - 12, EpdFontFamily::BOLD);
+    const std::string n = renderer.truncatedText(SMALL_FONT_ID, kNames[i], cw - 12);
+    renderer.drawText(UI_12_FONT_ID, x + (cw - renderer.getTextWidth(UI_12_FONT_ID, v.c_str(), EpdFontFamily::BOLD)) / 2,
+                      y + 12, v.c_str(), true, EpdFontFamily::BOLD);
+    renderer.drawText(SMALL_FONT_ID, x + (cw - renderer.getTextWidth(SMALL_FONT_ID, n.c_str())) / 2, y + 16 + lh12,
+                      n.c_str(), true);
+  }
+
+  // Week log; the goal box keeps the Zenix position so the touch zone is unchanged
+  x4halo::drawText(renderer, 16, 489, "WEEK LOG");
+  snprintf(buf, sizeof(buf), "Mục tiêu: %lu phút/ngày  < >", static_cast<unsigned long>(goal));
+  const int gw = renderer.getTextWidth(SMALL_FONT_ID, buf);
+  x4halo::frameChamfer(renderer, w - 24 - gw, 482, gw + 16, lh10 + 12, 6, 1);
+  renderer.drawText(SMALL_FONT_ID, w - 16 - gw, 488, buf, true);
+  uint32_t maxBar = goal > 0 ? goal : 10;
+  for (int i = 0; i < 7; ++i) maxBar = std::max(maxBar, st.weekMinutes[i]);
+  const int baseY = 738, maxH = 180;
+  const int goalY = baseY - static_cast<int>(goal * maxH / maxBar);
+  for (int x = 24; x < w - 24; x += 8) renderer.drawLine(x, goalY, x + 4, goalY, true);
+  renderer.fillRect(24, baseY, w - 48, 2, true);
+  static const char* kDays[7] = {"CN", "T2", "T3", "T4", "T5", "T6", "T7"};
+  const time_t nowSec = X4ProRuntime::wallClockNow();
+  const bool rtcOk = X4ProRuntime::isRtcValid(nowSec);
+  int wday = 0;
+  if (rtcOk) {
+    struct tm localTm{};
+    localtime_r(&nowSec, &localTm);
+    wday = localTm.tm_wday % 7;
+  }
+  for (int i = 0; i < 7; ++i) {
+    const int bx = 26 + i * 62;
+    const int bh = static_cast<int>(st.weekMinutes[i] * maxH / maxBar);
+    if (bh > 0) x4halo::fillChamfer(renderer, bx, baseY - bh, 44, bh, 8);
+    snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(st.weekMinutes[i]));
+    renderer.drawText(SMALL_FONT_ID, bx + (44 - renderer.getTextWidth(SMALL_FONT_ID, buf)) / 2, baseY - bh - lh10, buf,
+                      true);
+    const char* d = rtcOk ? kDays[(wday - (6 - i) + 7) % 7] : (i == 6 ? "Nay" : "-");
+    renderer.drawText(SMALL_FONT_ID, bx + (44 - renderer.getTextWidth(SMALL_FONT_ID, d)) / 2, baseY + 8, d, true);
+  }
+}
+
+void HomeActivity::renderHaloVocab() {
+  const int w = renderer.getScreenWidth();
+  drawZenixSubHeader(renderer, "Tình báo từ vựng", "COMMS");
+  const uint32_t total = gZenixDeckTotalWords > 0 ? gZenixDeckTotalWords : static_cast<uint32_t>(zenixCards.size());
+  haloPanel(renderer, 16, 66, w - 32, 128, "INTEL");
+  const std::string deck =
+      zenixDecks.empty() ? std::string("Chưa có bộ từ") : cleanZenixDeckName(zenixDecks[zenixDeckIdx]);
+  const std::string title = renderer.truncatedText(UI_12_FONT_ID, deck.c_str(), w - 68, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, 30, 92, title.c_str(), true, EpdFontFamily::BOLD);
+  char buf[128];
+  snprintf(buf, sizeof(buf), "Mục tiêu cần ôn: %lu · Đã giải mã: %lu/%lu",
+           static_cast<unsigned long>(gZenixDeckDueWords), static_cast<unsigned long>(gZenixDeckLearnedWords),
+           static_cast<unsigned long>(total));
+  std::string line = renderer.truncatedText(UI_10_FONT_ID, buf, w - 60);
+  renderer.drawText(UI_10_FONT_ID, 30, 122, line.c_str(), true);
+  snprintf(buf, sizeof(buf), "Từ mới hôm nay: %u/%u · Bộ %u/%u",
+           static_cast<unsigned>(X4ProRuntime::vocabNewTodayCount()),
+           static_cast<unsigned>(X4ProRuntime::vocabDailyNewLimit()),
+           zenixDecks.empty() ? 0u : static_cast<unsigned>(zenixDeckIdx + 1), static_cast<unsigned>(zenixDecks.size()));
+  renderer.drawText(SMALL_FONT_ID, 30, 148, buf, true);
+  const int learned = total > 0 ? static_cast<int>(std::min<uint32_t>(20, gZenixDeckLearnedWords * 20 / total)) : 0;
+  x4halo::segmentBar(renderer, 30, 170, w - 60, 12, 20, learned);
+
+  X4ProRuntime::loadStats();
+  const auto& st = X4ProRuntime::state();
+  haloPanel(renderer, 16, 212, w - 32, 116, "SIGNAL 7D");
+  uint32_t maxV = 5;
+  for (int i = 0; i < 7; ++i) maxV = std::max(maxV, st.weekVocabReviews[i]);
+  for (int i = 0; i < 7; ++i) {
+    const int bx = 38 + i * 58;
+    const int bh = static_cast<int>(st.weekVocabReviews[i] * 54 / maxV);
+    renderer.fillRect(bx, 310, 32, 2, true);
+    if (bh > 0) x4halo::fillChamfer(renderer, bx, 310 - bh, 32, bh, 6);
+    if (st.weekVocabReviews[i] > 0) {
+      snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(st.weekVocabReviews[i]));
+      renderer.drawText(SMALL_FONT_ID, bx + (32 - renderer.getTextWidth(SMALL_FONT_ID, buf)) / 2,
+                        310 - bh - zenixLineH(renderer, SMALL_FONT_ID), buf, true);
+    }
+  }
+
+  const int bh = 48, gap = 10;
+  for (int i = 0; i < 5; ++i) gZenixVocabBtnY[i] = 344 + i * (bh + gap);
+  snprintf(buf, sizeof(buf), "Xuất kích: học ngay (%u)", static_cast<unsigned>(zenixCards.size()));
+  haloButton(renderer, 32, gZenixVocabBtnY[0], w - 64, bh, buf, true, UI_12_FONT_ID);
+  snprintf(buf, sizeof(buf), "Sát hạch (%s)", X4ProRuntime::vocabQuizDirLabel(X4ProRuntime::vocabQuizDir()));
+  haloButton(renderer, 32, gZenixVocabBtnY[1], w - 64, bh, buf, false, UI_12_FONT_ID);
+  haloButton(renderer, 32, gZenixVocabBtnY[2], w - 64, bh, "Đổi hồ sơ từ", false, UI_12_FONT_ID);
+  const int pw = (w - 64 - 20) / 3;
+  for (int i = 0; i < 3; ++i) {
+    const auto lim = X4ProRuntime::VOCAB_DAILY_NEW_LIMITS[i];
+    snprintf(buf, sizeof(buf), "%u từ/ngày", static_cast<unsigned>(lim));
+    haloButton(renderer, 32 + i * (pw + 10), gZenixVocabBtnY[3], pw, bh, buf,
+               X4ProRuntime::vocabDailyNewLimit() == lim, UI_10_FONT_ID);
+  }
+  const int qw = (w - 64 - 16) / 3;
+  const uint8_t dir = X4ProRuntime::vocabQuizDir();
+  const bool shuffle = X4ProRuntime::vocabShuffle();
+  const bool hideIpa = X4ProRuntime::vocabHideIpa();
+  haloButton(renderer, 32, gZenixVocabBtnY[4], qw, bh, dir == 1 ? "Việt-Anh" : (dir == 2 ? "2 chiều" : "Anh-Việt"),
+             false, UI_10_FONT_ID);
+  haloButton(renderer, 32 + qw + 8, gZenixVocabBtnY[4], qw, bh, shuffle ? "Trộn: Bật" : "Trộn: Tắt", shuffle,
+             UI_10_FONT_ID);
+  haloButton(renderer, 32 + (qw + 8) * 2, gZenixVocabBtnY[4], qw, bh, hideIpa ? "IPA: Ẩn" : "IPA: Hiện", hideIpa,
+             UI_10_FONT_ID);
+
+  renderZenixBottomBar();
+  if (!zenixMoreOpen && gZenixVocabFocus >= 0) {
+    if (gZenixVocabFocus < 5) {
+      x4halo::frameChamfer(renderer, 27, gZenixVocabBtnY[gZenixVocabFocus] - 5, w - 54, bh + 10, 14, 3);
+    } else {
+      const int tabW = w / 4;
+      x4halo::frameChamfer(renderer, (gZenixVocabFocus - 5) * tabW + 4, renderer.getScreenHeight() - 59, tabW - 8, 56,
+                           10, 4);
+    }
+  }
+}
+
+void HomeActivity::renderHaloArsenal() {
+  const int w = renderer.getScreenWidth();
+  const int h = renderer.getScreenHeight();
+  const auto& st = X4ProRuntime::state();
+  renderer.fillRect(0, kHaloArsenalY - 10, w, h - 66 - (kHaloArsenalY - 10), false);
+  x4halo::drawText(renderer, 16, kHaloArsenalY + 4, "ARMORY", true, true);
+  const char* sub = "Kho trang bị";
+  renderer.drawText(UI_10_FONT_ID, w - 16 - renderer.getTextWidth(UI_10_FONT_ID, sub), kHaloArsenalY + 10, sub, true);
+
+  const std::string pomo = X4ProRuntime::pomodoroValueLabel();
+  const std::string quote = X4ProRuntime::quoteSourceModeLabel(X4ProRuntime::loadQuoteSourceMode());
+  const char* names[kHaloArsenalCount] = {"Truyền tệp",   "Lịch sử tra từ",     "Pomodoro",
+                                          "Trích dẫn",    "Thời tiết",          "Sao lưu",
+                                          "Cài đặt",      "Hiện thời tiết",     "Gợi ý Nên đọc",
+                                          "Nhắc chỗ đọc", "Gần đây, Yêu thích", "Duyệt tệp"};
+  const std::string values[kHaloArsenalCount] = {"Qua Wi-Fi",
+                                                 "Từ đã tra",
+                                                 pomo,
+                                                 quote,
+                                                 "Cập nhật ngay",
+                                                 "Khôi phục",
+                                                 "Hệ thống",
+                                                 st.homeWeather ? "Đang bật" : "Đang tắt",
+                                                 st.homeSuggest ? "Đang bật" : "Đang tắt",
+                                                 st.readerRecap ? "Đang bật" : "Đang tắt",
+                                                 "Hồ sơ sách",
+                                                 "Thẻ nhớ"};
+  for (int i = 0; i < kHaloArsenalCount; ++i) {
+    const int id = kHaloArsenal[i];
+    const Rect r = haloTileRect(w, i);
+    const bool on = (id == 7 && st.homeWeather) || (id == 8 && st.homeSuggest) || (id == 9 && st.readerRecap) ||
+                    (id == 2 && st.pomoRunning && st.pomoMinutes > 0);
+    x4halo::frameChamfer(renderer, r.x, r.y, r.width, r.height, 12, 2);
+    // status lamp: solid when the module is switched on
+    x4halo::fillChamfer(renderer, r.x + r.width - 26, r.y + 10, 14, 14, 4);
+    if (!on) x4halo::fillChamfer(renderer, r.x + r.width - 24, r.y + 12, 10, 10, 3, false);
+    char slot[8];
+    snprintf(slot, sizeof(slot), "%02d", i + 1);
+    x4halo::drawText(renderer, r.x + 14, r.y + 12, slot);
+    const std::string n = renderer.truncatedText(UI_12_FONT_ID, names[id], r.width - 24, EpdFontFamily::BOLD);
+    renderer.drawText(UI_12_FONT_ID, r.x + 14, r.y + 36, n.c_str(), true, EpdFontFamily::BOLD);
+    const std::string v = renderer.truncatedText(SMALL_FONT_ID, values[id].c_str(), r.width - 24);
+    renderer.drawText(SMALL_FONT_ID, r.x + 14, r.y + 68, v.c_str(), true);
+  }
+}
+
 void HomeActivity::renderZenixStats() {
+  if (isHaloTheme()) {
+    renderHaloStats();
+    return;
+  }
   const int w = renderer.getScreenWidth();
   const auto& st = X4ProRuntime::state();
 
@@ -2988,6 +3282,10 @@ void HomeActivity::renderZenixStats() {
 }
 
 void HomeActivity::renderZenixVocab() {
+  if (isHaloTheme()) {
+    renderHaloVocab();
+    return;
+  }
   const int w = renderer.getScreenWidth();
   drawZenixSubHeader(renderer, "Từ vựng", "COMMS");
 
@@ -3149,7 +3447,15 @@ void HomeActivity::renderZenixFlashcard() {
 
   const auto& card = zenixCards[cur];
   const int cardH = zenixCardBack ? (h - 224) : (h - 150);
-  renderer.drawRoundedRect(24, 98, w - 48, cardH, 2, 14, true);
+  zFrame(renderer, 24, 98, w - 48, cardH, 2, 14, true);
+  if (isHaloTheme()) {
+    haloTag(renderer, 38, 98, "CIPHER");
+    const int barX = 24 + renderer.getTextWidth(UI_10_FONT_ID, "Ôn tập") + 14;
+    const int barW = w - 24 - iw - 14 - barX;
+    if (barW > 40)
+      x4halo::segmentBar(renderer, barX, 68, barW, 10, 10,
+                         static_cast<int>((cur + 1) * 10 / zenixCards.size()));
+  }
 
   const int lh18 = zenixLineH(renderer, NOTOSANS_18_FONT_ID);
   const int lh14 = zenixLineH(renderer, NOTOSANS_14_FONT_ID);
@@ -3243,9 +3549,9 @@ void HomeActivity::renderZenixFlashcard() {
   for (int i = 0; i < 4; ++i) {
     const int bx = 24 + i * (bw + 8);
     if (i == 2)
-      renderer.fillRoundedRect(bx, btnY, bw, btnH, 12, Color::Black);
+      zFill(renderer, bx, btnY, bw, btnH, 12, Color::Black);
     else
-      renderer.drawRoundedRect(bx, btnY, bw, btnH, 2, 12, true);
+      zFrame(renderer, bx, btnY, bw, btnH, 2, 12, true);
     const bool ink = (i != 2);
     const int lw = renderer.getTextWidth(UI_12_FONT_ID, rLbl[i], EpdFontFamily::BOLD);
     const int sw = renderer.getTextWidth(UI_10_FONT_ID, rSub[i]);
@@ -3305,7 +3611,12 @@ void HomeActivity::renderZenixQuiz() {
   snprintf(qBuf, sizeof(qBuf), "Câu %d · đúng %d", zenixQuizTotal + (zenixQuizPicked < 0 ? 1 : 0), zenixQuizCorrect);
   renderer.drawText(UI_10_FONT_ID, 24, 66, qBuf, true);
 
-  renderer.drawRoundedRect(24, 102, w - 48, 178, 2, 14, true);
+  zFrame(renderer, 24, 102, w - 48, 178, 2, 14, true);
+  if (isHaloTheme()) {
+    haloTag(renderer, 38, 102, "TARGET");
+    if (zenixQuizTotal > 0)
+      x4halo::segmentBar(renderer, w - 24 - 150, 68, 150, 10, 10, zenixQuizCorrect * 10 / zenixQuizTotal);
+  }
   const int lh18 = zenixLineH(renderer, NOTOSANS_18_FONT_ID);
   const int lh12 = zenixLineH(renderer, UI_12_FONT_ID);
   const int lh10 = zenixLineH(renderer, UI_10_FONT_ID);
@@ -3350,9 +3661,9 @@ void HomeActivity::renderZenixQuiz() {
     bool filledBlack = false;
     if (zenixQuizPicked >= 0 && isCorrect) filledBlack = true;
     if (filledBlack)
-      renderer.fillRoundedRect(24, oy, w - 48, oh, 12, Color::Black);
+      zFill(renderer, 24, oy, w - 48, oh, 12, Color::Black);
     else
-      renderer.drawRoundedRect(24, oy, w - 48, oh, isPicked ? 4 : 2, 12, true);
+      zFrame(renderer, 24, oy, w - 48, oh, isPicked ? 4 : 2, 12, true);
 
     const char* prefix[4] = {"A. ", "B. ", "C. ", "D. "};
     const size_t opt = static_cast<size_t>(zenixQuizOptions[i]);
@@ -3381,7 +3692,7 @@ void HomeActivity::renderZenixQuiz() {
   }
 
   if (zenixQuizPicked < 0 && gZenixQuizFocus >= 0 && gZenixQuizFocus < gZenixQuizCount) {
-    renderer.drawRoundedRect(19, 308 + gZenixQuizFocus * 96 - 5, w - 38, 90, 3, 15, true);
+    zFrame(renderer, 19, 308 + gZenixQuizFocus * 96 - 5, w - 38, 90, 3, 15, true);
   }
 
   if (zenixQuizPicked >= 0) {
@@ -3394,15 +3705,15 @@ void HomeActivity::renderZenixQuiz() {
       const int qGap = 10;
       const int qW1 = (w - 48 - qGap) * 60 / 100;
       const int qW2 = (w - 48 - qGap) - qW1;
-      renderer.fillRoundedRect(24, 706, qW1, 56, 12, Color::Black);
+      zFill(renderer, 24, 706, qW1, 56, 12, Color::Black);
       drawZenixPillText(renderer, UI_10_FONT_ID, 24, 706, qW1, 56, right ? "Đúng! Câu tiếp >" : "Sai · Câu tiếp >",
                         false, EpdFontFamily::BOLD);
       char wb[32];
       snprintf(wb, sizeof(wb), "Ôn %u từ sai", static_cast<unsigned>(gZenixQuizWrongIdx.size()));
-      renderer.drawRoundedRect(24 + qW1 + qGap, 706, qW2, 56, 2, 12, true);
+      zFrame(renderer, 24 + qW1 + qGap, 706, qW2, 56, 2, 12, true);
       drawZenixPillText(renderer, UI_10_FONT_ID, 24 + qW1 + qGap, 706, qW2, 56, wb, true, EpdFontFamily::BOLD);
     } else {
-      renderer.fillRoundedRect(24, 706, w - 48, 56, 12, Color::Black);
+      zFill(renderer, 24, 706, w - 48, 56, 12, Color::Black);
       const char* nextLbl = gZenixQuizWrongMode ? (right ? "Đúng! Từ sai tiếp >" : "Sai · Từ sai tiếp >")
                                                 : (right ? "Chính xác! Câu tiếp >" : "Chưa đúng · Câu tiếp >");
       drawZenixPillText(renderer, UI_12_FONT_ID, 24, 706, w - 48, 56, nextLbl, false, EpdFontFamily::BOLD);
@@ -3417,7 +3728,8 @@ void HomeActivity::renderZenixBackup() {
   const int lh12 = zenixLineH(renderer, UI_12_FONT_ID);
   const int cardX = 20, cardY = 82, cardW = w - 40, cardH = 186;
   const int textX = cardX + 16, textW = cardW - 32;
-  renderer.drawRoundedRect(cardX, cardY, cardW, cardH, 2, 12, true);
+  zFrame(renderer, cardX, cardY, cardW, cardH, 2, 12, true);
+  if (isHaloTheme()) haloTag(renderer, cardX + 14, cardY, "ARCHIVE");
   int y = cardY + 18;
   renderer.drawText(UI_12_FONT_ID, textX, y, "Sao lưu 1 file gọn trên thẻ nhớ", true, EpdFontFamily::BOLD);
   y += lh12 + 8;
@@ -3427,16 +3739,16 @@ void HomeActivity::renderZenixBackup() {
   y += 8;
   renderer.drawText(SMALL_FONT_ID, textX, y, "Không lưu mật khẩu Wi-Fi.", true);
 
-  renderer.fillRoundedRect(32, 300, w - 64, 60, 12, Color::Black);
+  zFill(renderer, 32, 300, w - 64, 60, 12, Color::Black);
   drawZenixPillText(renderer, UI_12_FONT_ID, 32, 300, w - 64, 60, "Sao lưu ngay", false, EpdFontFamily::BOLD);
 
-  renderer.drawRoundedRect(32, 382, w - 64, 60, 2, 12, true);
+  zFrame(renderer, 32, 382, w - 64, 60, 2, 12, true);
   drawZenixPillText(renderer, UI_12_FONT_ID, 32, 382, w - 64, 60,
                     gZenixRestoreArmed ? "Chạm lần nữa để khôi phục" : "Khôi phục từ file sao lưu", true,
                     EpdFontFamily::REGULAR);
 
   if (!zenixBackupStatus.empty()) {
-    renderer.drawRoundedRect(24, 480, w - 48, 68, 2, 10, true);
+    zFrame(renderer, 24, 480, w - 48, 68, 2, 10, true);
     const std::string stShort = renderer.truncatedText(UI_12_FONT_ID, zenixBackupStatus.c_str(), w - 76);
     renderer.drawCenteredText(UI_12_FONT_ID, 480 + (68 - lh12) / 2, stShort.c_str(), true, EpdFontFamily::BOLD);
   }
@@ -3483,7 +3795,7 @@ static int zenixPageCount(const size_t n) {
 
 void HomeActivity::renderZenixRecentFav() {
   const int w = renderer.getScreenWidth();
-  drawZenixSubHeader(renderer, "Sách đọc gần đây", "ARCHIVE");
+  drawZenixSubHeader(renderer, isHaloTheme() ? "Hồ sơ nhiệm vụ" : "Sách đọc gần đây", "ARCHIVE");
 
   const auto recentList = buildZenixList(false);
   const auto favList = buildZenixList(true);
@@ -3498,12 +3810,26 @@ void HomeActivity::renderZenixRecentFav() {
   snprintf(t2, sizeof(t2), "Yêu thích (%u)", static_cast<unsigned>(favCount));
   const int t1w = renderer.getTextWidth(UI_12_FONT_ID, t1, EpdFontFamily::BOLD);
   const int t2w = renderer.getTextWidth(UI_12_FONT_ID, t2, EpdFontFamily::BOLD);
-  renderer.drawText(UI_12_FONT_ID, 20, tabY, t1, true,
-                    !zenixRecentFavOnly ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
-  if (!zenixRecentFavOnly) renderer.fillRect(20, tabY + lh12 + 2, t1w, 2, true);
-  renderer.drawText(UI_12_FONT_ID, w / 2, tabY, t2, true,
-                    zenixRecentFavOnly ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
-  if (zenixRecentFavOnly) renderer.fillRect(w / 2, tabY + lh12 + 2, t2w, 2, true);
+  if (isHaloTheme()) {
+    const int tabW = w / 2 - 22;
+    for (int i = 0; i < 2; ++i) {
+      const bool active = (i == 1) == zenixRecentFavOnly;
+      const int tx0 = 16 + i * (tabW + 12);
+      if (active)
+        x4halo::fillChamfer(renderer, tx0, tabY - 6, tabW, lh12 + 14, 8);
+      else
+        x4halo::frameChamfer(renderer, tx0, tabY - 6, tabW, lh12 + 14, 8, 2);
+      const int tw = i == 0 ? t1w : t2w;
+      renderer.drawText(UI_12_FONT_ID, tx0 + (tabW - tw) / 2, tabY + 1, i == 0 ? t1 : t2, !active, EpdFontFamily::BOLD);
+    }
+  } else {
+    renderer.drawText(UI_12_FONT_ID, 20, tabY, t1, true,
+                      !zenixRecentFavOnly ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+    if (!zenixRecentFavOnly) renderer.fillRect(20, tabY + lh12 + 2, t1w, 2, true);
+    renderer.drawText(UI_12_FONT_ID, w / 2, tabY, t2, true,
+                      zenixRecentFavOnly ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+    if (zenixRecentFavOnly) renderer.fillRect(w / 2, tabY + lh12 + 2, t2w, 2, true);
+  }
   renderer.drawLine(0, tabY + lh12 + 10, w, tabY + lh12 + 10, true);
 
   const int startY = tabY + lh12 + 24;
@@ -3527,10 +3853,16 @@ void HomeActivity::renderZenixRecentFav() {
     renderer.drawCenteredText(UI_12_FONT_ID, kZenixPagerY + (52 - lh12) / 2, pg, true);
   }
 
+  renderer.drawCenteredText(SMALL_FONT_ID, renderer.getScreenHeight() - 30, "Nút trái/phải: chọn  ·  Xác nhận: mở", true);
   for (size_t r = 0; r < static_cast<size_t>(kZenixListPerPage) && first + r < list.size(); ++r) {
     const auto& b = list[first + r];
     const int ry = startY + static_cast<int>(r) * (rowH + 10);
-    renderer.drawRoundedRect(16, ry, w - 32, rowH, 2, 10, true);
+    if (isHaloTheme()) {
+      x4halo::frameChamfer(renderer, 16, ry, w - 32, rowH, 12, 2);
+      x4halo::fillChamfer(renderer, 16, ry + 14, 6, rowH - 28, 2);
+    } else {
+      renderer.drawRoundedRect(16, ry, w - 32, rowH, 2, 10, true);
+    }
     const std::string tShort = renderer.truncatedText(UI_12_FONT_ID, b.title.c_str(), w - 104, EpdFontFamily::BOLD);
     const int lh12r = zenixLineH(renderer, UI_12_FONT_ID);
     const int padY = std::max(8, (rowH - (lh12r + 4 + lh10)) / 2);
@@ -3540,6 +3872,7 @@ void HomeActivity::renderZenixRecentFav() {
       renderer.drawText(UI_10_FONT_ID, 30, ry + padY + lh12r + 4, aShort.c_str(), true);
     }
     drawZenixHeartToggle(renderer, w - 56, ry + (rowH - 18) / 2, X4ProRuntime::isFavoriteBook(b.path));
+    if (static_cast<int>(r) == gZenixRecentFocus) zFrame(renderer, 11, ry - 5, w - 22, rowH + 10, 3, 16, true);
   }
 }
 
@@ -3917,6 +4250,10 @@ void HomeActivity::renderZenixMorePopup() {
   const int w = renderer.getScreenWidth();
   const int h = renderer.getScreenHeight();
   X4ProRuntime::loadConfigs();
+  if (isHaloTheme()) {
+    renderHaloArsenal();
+    return;
+  }
   const int pw = 336, ph = 598;
   const int px = w - pw - 14, py = h - 66 - ph;
   const auto& st = X4ProRuntime::state();
@@ -4131,8 +4468,16 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
   if (zenixMoreOpen) {
     const int pw = 336, ph = 598;
     const int px = w - pw - 14, py = h - 66 - ph;
-    if (tx >= px && tx <= px + pw && ty >= py + 12 && ty < py + 12 + 11 * 52) {
-      const int row = (ty - (py + 12)) / 52;
+    int row = -1;
+    if (isHaloTheme()) {
+      for (int i = 0; i < kHaloArsenalCount; ++i) {
+        const Rect r = haloTileRect(w, i);
+        if (tx >= r.x && tx < r.x + r.width && ty >= r.y && ty < r.y + r.height) row = kHaloArsenal[i];
+      }
+    } else if (tx >= px && tx <= px + pw && ty >= py + 12 && ty < py + 12 + 11 * 52) {
+      row = (ty - (py + 12)) / 52;
+    }
+    if (row >= 0) {
       zenixMoreOpen = false;
       haptic_feedback::touchAction();
       switch (row) {
@@ -4190,6 +4535,9 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
         }
         case 10:
           openHaloRecentPopup();
+          return true;
+        case 11:
+          onFileBrowserOpen();
           return true;
         default:
           break;
@@ -4652,6 +5000,7 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
 }
 
 bool HomeActivity::handleZenixButtons() {
+  if (zenixView != ZenixView::RecentFav) gZenixRecentFocus = -1;
   // Study screens and Stats: the X4 Pro only has Left/Right keys, so they act directly.
   if (!zenixMoreOpen && !gZenixDictHistOpen && !gZenixBookMenuOpen && zenixView != ZenixView::Dashboard) {
     const bool next = mappedInput.wasReleased(MappedInputManager::Button::NavNext);
@@ -4669,6 +5018,36 @@ bool HomeActivity::handleZenixButtons() {
       if (ok && gZenixQuizFocus >= 0) return handleZenixTouch(w / 2, 308 + gZenixQuizFocus * 96 + 40);
       if (next) gZenixQuizFocus = (gZenixQuizFocus + 1) % gZenixQuizCount;
       if (prev) gZenixQuizFocus = gZenixQuizFocus <= 0 ? gZenixQuizCount - 1 : gZenixQuizFocus - 1;
+      requestUpdate();
+      return true;
+    }
+    if ((next || prev || ok) && zenixView == ZenixView::RecentFav) {
+      const auto list = buildZenixList(zenixRecentFavOnly);
+      if (list.empty()) return false;
+      const int pages = zenixPageCount(list.size());
+      int page = std::clamp(gZenixListPage, 0, pages - 1);
+      const auto onPage = [&](const int p) {
+        return static_cast<int>(std::min<size_t>(kZenixListPerPage, list.size() - static_cast<size_t>(p) * kZenixListPerPage));
+      };
+      if (ok) {
+        if (gZenixRecentFocus < 0 || gZenixRecentFocus >= onPage(page)) return true;
+        onRecentBookSelected(list[static_cast<size_t>(page) * kZenixListPerPage + gZenixRecentFocus].path);
+        return true;
+      }
+      if (next) {
+        if (++gZenixRecentFocus >= onPage(page)) {
+          gZenixRecentFocus = 0;
+          if (pages > 1) gZenixListPage = (page + 1) % pages;
+        }
+      } else {
+        if (--gZenixRecentFocus < 0) {
+          if (pages > 1) {
+            page = (page + pages - 1) % pages;
+            gZenixListPage = page;
+          }
+          gZenixRecentFocus = onPage(page) - 1;
+        }
+      }
       requestUpdate();
       return true;
     }
