@@ -135,3 +135,27 @@ TEST(ReaderSession, MonotonicElapsedHandlesMillisWrap) {
 }
 
 }  // namespace
+
+TEST(ReaderSession, ManualPageOnlyForManualForwardTurns) {
+  ReaderSession s;
+  uint32_t sec = 99;
+  s.onRenderComplete(0, 0, false, 0);
+  s.noteTurn(true, true);
+  s.onRenderComplete(30000, 0, false, 10);
+  ASSERT_TRUE(s.takeManualPage(sec));
+  EXPECT_EQ(sec, 30u);
+  EXPECT_FALSE(s.takeManualPage(sec));
+  s.noteTurn(true, true, false);  // auto turn
+  s.onRenderComplete(60000, 0, false, 20);
+  EXPECT_FALSE(s.takeManualPage(sec));
+  s.noteTurn(false, true);  // backward
+  s.onRenderComplete(90000, 0, false, 10);
+  EXPECT_FALSE(s.takeManualPage(sec));
+  s.noteTurn(true, true);  // flipped too fast
+  s.onRenderComplete(91000, 0, false, 20);
+  EXPECT_FALSE(s.takeManualPage(sec));
+  s.noteTurn(true, true);  // left idle
+  s.onRenderComplete(491000, 0, false, 30);
+  ASSERT_TRUE(s.takeManualPage(sec));
+  EXPECT_EQ(sec, 0u);
+}

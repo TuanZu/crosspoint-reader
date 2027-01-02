@@ -61,7 +61,6 @@ inline constexpr char VOCAB_LAPSE_PATH[] = "/.crosspoint/vocab_lapses.tsv";
 inline constexpr char LAST_LIBRARY_DIR_PATH[] = "/.crosspoint/last_lib_dir.txt";
 inline constexpr char VOCAB_DECK_NAME_PATH[] = "/.crosspoint/vocab_deck.txt";
 inline constexpr char FINISHED_BOOKS_PATH[] = "/.crosspoint/finished_books.txt";
-inline constexpr uint32_t IDLE_CUTOFF_MS = 180000UL;  // 3 minutes idle guard
 
 struct RuntimeState {
   bool cfgLoaded = false;
@@ -85,12 +84,9 @@ struct RuntimeState {
   uint32_t pomoLastTickMs = 0;
   bool pomoLoaded = false;  // restored from the card after a reboot / deep sleep
 
-  // Reading stats + 180s idle guard
+  // Reading stats
   bool statsLoaded = false;
-  uint32_t lastActivityMs = 0;
-  uint32_t activeMsAccum = 0;
-  uint32_t pageShownMs = 0;
-  bool pagePending = false;
+  uint32_t activeSecAccum = 0;
   uint32_t todayMinutes = 0;
   uint32_t todayPages = 0;
   uint32_t dailyGoalMinutes = 30;
@@ -309,7 +305,7 @@ inline bool isWarmScheduleActiveNow() {
 }
 
 // ---------------------------------------------------------------------------
-// Reading Stats + 180s Idle Guard + Atomic Write (.tmp -> rename + .bak)
+// Reading Stats + Atomic Write (.tmp -> rename + .bak)
 // ---------------------------------------------------------------------------
 inline void currentYearMonth(uint32_t& ymOut, uint16_t& yOut) {
   ymOut = 0;
@@ -536,68 +532,23 @@ inline void flushStats() {
   saveStatsAtomic();
 }
 
-// Reading time runs between signs of life in the reader: page changes, touches and key presses.
-// A longer silence is credited as IDLE_CUTOFF_MS, so a slowly read page is not lost entirely.
-inline constexpr uint32_t PAGE_DWELL_MS = 3000UL;  // shorter than this is flipping, not reading
-
-inline void creditReadingTime(uint32_t nowMs, bool creditLongGap) {
+// Reading stats come only from manual forward page turns in the reader (see ReaderSession).
+inline void recordPageTurn(uint32_t seconds) {
+  loadStats();
   auto& s = state();
-  if (s.lastActivityMs == 0) return;
-  uint32_t deltaMs = nowMs - s.lastActivityMs;
-  if (deltaMs > IDLE_CUTOFF_MS) deltaMs = creditLongGap ? IDLE_CUTOFF_MS : 0;
-  s.activeMsAccum += deltaMs;
-  while (s.activeMsAccum >= 60000UL) {
-    s.activeMsAccum -= 60000UL;
+  rollDayIfNeeded(currentEpochDay());
+  ++s.todayPages;
+
+  s.activeSecAccum += seconds;
+  while (s.activeSecAccum >= 60UL) {
+    s.activeSecAccum -= 60UL;
     ++s.todayMinutes;
     ++s.weekMinutes[6];
     ++s.monthMinutes;
     ++s.yearMinutes;
     ++s.totalMinutes;
   }
-}
-
-inline void countPendingPage(uint32_t nowMs) {
-  auto& s = state();
-  if (!s.pagePending) return;
-  s.pagePending = false;
-  if (nowMs - s.pageShownMs < PAGE_DWELL_MS) return;
-  ++s.todayPages;
   if ((s.todayPages % 5UL) == 0UL) saveStatsAtomic();
-}
-
-// A new page is on screen.
-inline void recordPageActivity(uint32_t nowMs) {
-  loadStats();
-  auto& s = state();
-  rollDayIfNeeded(currentEpochDay());
-  creditReadingTime(nowMs, true);
-  countPendingPage(nowMs);
-  s.pagePending = true;
-  s.pageShownMs = nowMs;
-  s.lastActivityMs = nowMs;
-}
-
-// A touch or key press in the reader.
-inline void recordReadingInput(uint32_t nowMs) {
-  auto& s = state();
-  // A held finger reports on every loop pass; once a second is plenty.
-  if (s.lastActivityMs != 0 && nowMs - s.lastActivityMs < 1000UL) return;
-  loadStats();
-  rollDayIfNeeded(currentEpochDay());
-  creditReadingTime(nowMs, true);
-  s.lastActivityMs = nowMs;
-}
-
-// The reader is closing (exit or sleep). A long silence before this means nobody was reading.
-inline void stopReadingClock(uint32_t nowMs) {
-  auto& s = state();
-  if (s.statsLoaded) {
-    rollDayIfNeeded(currentEpochDay());
-    creditReadingTime(nowMs, false);
-    countPendingPage(nowMs);
-  }
-  s.pagePending = false;
-  s.lastActivityMs = 0;
 }
 
 // ---------------------------------------------------------------------------

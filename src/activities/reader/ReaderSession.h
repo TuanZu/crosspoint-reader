@@ -6,7 +6,11 @@
 // render and completed pages after render; no allocation or I/O occurs here.
 class ReaderSession {
  public:
-  void noteTurn(bool forward, bool succeeded);
+  // manual: the reader pressed a button or touched the screen (false for auto page turn).
+  void noteTurn(bool forward, bool succeeded, bool manual = true);
+  // Returns true once for each page the reader finished with a manual forward turn.
+  // seconds is the time spent on that page, or 0 if it was left idle.
+  bool takeManualPage(uint32_t& seconds);
   // epochFromChip: sessionEpoch came from the clock chip rather than the trusted clock.
   void onRenderComplete(uint32_t monotonicMs, int64_t sessionEpoch, bool epochFromChip, int progressBp);
   void reset();
@@ -33,4 +37,7 @@ class ReaderSession {
   bool startChip = false;
   bool hasAnchor = false;
   bool pendingForward = false;
+  bool pendingManual = false;
+  bool hasManualPage = false;
+  uint32_t manualSeconds = 0;
 };

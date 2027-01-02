@@ -19,6 +19,7 @@
 #include "SdCardFontSystem.h"
 #include "XtcReaderActivity.h"
 #include "activities/RenderLock.h"
+#include "custom/x4pro_runtime.h"
 #include "sync/ReadingSessionLog.h"
 #include "util/PluginEvents.h"
 
@@ -51,9 +52,9 @@ void ReaderActivity::applyInitialOrientation() { ReaderUtils::applyOrientation(r
 
 void ReaderActivity::disableFastInitialRefresh() { pagesUntilFullRefresh = 0; }
 
-void ReaderActivity::notePageTurn(const bool forward, const bool succeeded) {
+void ReaderActivity::notePageTurn(const bool forward, const bool succeeded, const bool manual) {
   RenderLock lock(*this);
-  readerSession.noteTurn(forward, succeeded);
+  readerSession.noteTurn(forward, succeeded, manual);
 }
 
 void ReaderActivity::onEnter() {
@@ -344,6 +345,7 @@ void ReaderActivity::render(RenderLock&&) {
     bool fromChip = false;
     const int64_t epoch = readingSessionLog::clockNow(&fromChip);
     readerSession.onRenderComplete(millis(), epoch, fromChip, getProgressBasisPoints());
+    recordManualPage();
     return;
   }
 
@@ -351,6 +353,12 @@ void ReaderActivity::render(RenderLock&&) {
   bool fromChip = false;
   const int64_t epoch = readingSessionLog::clockNow(&fromChip);
   readerSession.onRenderComplete(millis(), epoch, fromChip, getProgressBasisPoints());
+  recordManualPage();
+}
+
+void ReaderActivity::recordManualPage() {
+  uint32_t seconds = 0;
+  if (readerSession.takeManualPage(seconds)) X4ProRuntime::recordPageTurn(seconds);
 }
 
 bool ReaderActivity::handleForcedRefresh() {

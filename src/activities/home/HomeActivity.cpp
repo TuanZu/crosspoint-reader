@@ -324,6 +324,8 @@ static constexpr int kHaloMenuY = 506, kHaloRowH = 50;
 static constexpr int kDashCoverX = 16, kDashCoverY = 60, kDashCoverW = 300, kDashCoverH = 450;
 static constexpr int kDashBtnY = 646, kDashBtnH = 52;
 
+static bool gZenixRecentPopup = false;  // Halo "Gần đây" popup
+static int gZenixPopupProgress[4] = {-1, -1, -1, -1};
 static int gZenixMinutesLeft = -1;  // hero card estimate, -1 = not known yet
 
 static bool gZenixFavShelfDirty = true;
@@ -401,6 +403,7 @@ void HomeActivity::onEnter() {
   }
   zenixView = ZenixView::Dashboard;
   zenixMoreOpen = false;
+  gZenixRecentPopup = false;
   gZenixMinutesLeft = (isZenixTheme && hasContinueReading && !recentBooks.empty())
                           ? X4ProRuntime::estimateMinutesLeft(recentBooks.front().path, continueReadingProgress)
                           : -1;
@@ -513,6 +516,18 @@ static std::string gZenixToast;
 static uint32_t gZenixToastUntilMs = 0;
 static int gZenixListPage = 0;  // page of the Recent / Favorites view
 
+static void drawZenixPanel(const GfxRenderer& renderer, const int x, const int y, const int w, const int h) {
+  if (SETTINGS.uiTheme == CrossPointSettings::UI_THEME::HALO) {
+    x4halo::fillChamfer(renderer, x + 4, y + 4, w, h, 16);
+    x4halo::fillChamfer(renderer, x, y, w, h, 16, false);
+    x4halo::frameChamfer(renderer, x, y, w, h, 16, 3);
+    return;
+  }
+  renderer.fillRoundedRect(x + 3, y + 3, w, h, 14, Color::Black);
+  renderer.fillRoundedRect(x, y, w, h, 14, Color::White);
+  renderer.drawRoundedRect(x, y, w, h, 2, 14, true);
+}
+
 static void showZenixToast(const char* text, const uint32_t ms) {
   gZenixToast = text;
   gZenixToastUntilMs = millis() + ms;
@@ -591,6 +606,40 @@ static std::vector<RecentBook> buildZenixFavShelf() {
   return gZenixFavShelfCache;
 }
 
+namespace {
+struct HaloPopupLayout {
+  int x, y, w, h, tabY, tabW, coverY, sugHdrY, sugY, sugW, closeY;
+  int coverX(const size_t i) const { return x + (w - 4 * 104 - 3 * 8) / 2 + static_cast<int>(i) * 112; }
+  int sugX(const int i) const { return x + 12 + i * (sugW + 8); }
+};
+
+// Anchored to the bottom edge, like the "Thêm" popup
+HaloPopupLayout haloPopupLayout(const int screenW, const int screenH) {
+  HaloPopupLayout p{};
+  p.x = 8;
+  p.w = screenW - 16;
+  p.h = 514;
+  p.y = screenH - p.h - 12;
+  p.tabY = p.y + 14;
+  p.tabW = 118;
+  p.coverY = p.tabY + 50;
+  p.sugHdrY = p.coverY + 200;
+  p.sugY = p.sugHdrY + 34;
+  p.sugW = (p.w - 32) / 2;
+  p.closeY = p.y + p.h - 56;
+  return p;
+}
+
+int haloPopupCoverAt(const int screenW, const int screenH, const int tx, const int ty) {
+  const HaloPopupLayout p = haloPopupLayout(screenW, screenH);
+  if (ty < p.coverY || ty >= p.coverY + 176) return -1;
+  for (int i = 0; i < 4; ++i) {
+    if (tx >= p.coverX(i) && tx < p.coverX(i) + 104) return i;
+  }
+  return -1;
+}
+}  // namespace
+
 void HomeActivity::loop() {
   gZenixHome = this;
   gZenixGfx = &renderer;
@@ -598,9 +647,11 @@ void HomeActivity::loop() {
     // ActivityManager skips the Home key on Home, so the Zenix sub-views
     // (Vocab, Stats, ...) and popups must handle it here.
     if (mappedInput.wasHomeGesture()) {
-      if (zenixView != ZenixView::Dashboard || zenixMoreOpen || gZenixDictHistOpen || gZenixBookMenuOpen) {
+      if (zenixView != ZenixView::Dashboard || zenixMoreOpen || gZenixRecentPopup || gZenixDictHistOpen ||
+          gZenixBookMenuOpen) {
         zenixView = ZenixView::Dashboard;
         zenixMoreOpen = false;
+        gZenixRecentPopup = false;
         gZenixDictHistOpen = false;
         gZenixBookMenuOpen = false;
         gZenixToast.clear();
@@ -645,7 +696,8 @@ void HomeActivity::loop() {
       requestUpdate();
     }
     // Repaint the Dashboard when the wall-clock minute changes
-    if (zenixView == ZenixView::Dashboard && !zenixMoreOpen && !gZenixDictHistOpen && !gZenixBookMenuOpen) {
+    if (zenixView == ZenixView::Dashboard && !zenixMoreOpen && !gZenixRecentPopup && !gZenixDictHistOpen &&
+        !gZenixBookMenuOpen) {
       const time_t nowSec = X4ProRuntime::wallClockNow();
       if (X4ProRuntime::isRtcValid(nowSec) && nowSec / 60 != gZenixShownMinute) {
         gZenixShownMinute = nowSec / 60;
@@ -661,7 +713,16 @@ void HomeActivity::loop() {
         int targetIdx = -1;
         std::string favPath, favTitle;
         const ZenixHomeLayout lay = zenixHomeLayout();
-        if (isHaloTheme() || isDashTheme()) {
+        if (gZenixRecentPopup) {
+          const int idx = haloPopupCoverAt(w, h, tx, ty);
+          if (idx >= 0) {
+            const auto shelf = zenixFavTab ? buildZenixFavShelf() : recentBooks;
+            if (static_cast<size_t>(idx) < shelf.size()) {
+              favPath = shelf[idx].path;
+              favTitle = shelf[idx].title;
+            }
+          }
+        } else if (isHaloTheme() || isDashTheme()) {
           const bool onBook = isHaloTheme() ? (ty >= kHaloCardY && ty < kHaloCardY + kHaloCardH)
                                             : (ty >= kDashCoverY && ty < kDashCoverY + kDashCoverH);
           if (onBook && hasContinueReading && !recentBooks.empty()) targetIdx = 0;
@@ -930,14 +991,15 @@ void HomeActivity::render(RenderLock&&) {
     if (zenixMoreOpen && (zenixView == ZenixView::Dashboard || zenixView == ZenixView::Vocab)) {
       renderZenixMorePopup();
     }
+    if (gZenixRecentPopup && zenixView == ZenixView::Dashboard) {
+      renderHaloRecentPopup();
+    }
     if (gZenixBookMenuOpen && zenixView == ZenixView::Dashboard) {
       const int pw = 296, ph = 204;
       const int px = gZenixBookMenuX, py = gZenixBookMenuY;
       const int hdrH = 48, rowH = 52;
       const bool isFav = X4ProRuntime::isFavoriteBook(gZenixBookMenuPath);
-      renderer.fillRoundedRect(px + 3, py + 3, pw, ph, 14, Color::Black);
-      renderer.fillRoundedRect(px, py, pw, ph, 14, Color::White);
-      renderer.drawRoundedRect(px, py, pw, ph, 2, 14, true);
+      drawZenixPanel(renderer, px, py, pw, ph);
       const std::string tShort =
           renderer.truncatedText(UI_12_FONT_ID, gZenixBookMenuTitle.c_str(), pw - 32, EpdFontFamily::BOLD);
       renderer.drawText(UI_12_FONT_ID, px + 16, py + (hdrH - zenixLineH(renderer, UI_12_FONT_ID)) / 2, tShort.c_str(),
@@ -972,9 +1034,7 @@ void HomeActivity::render(RenderLock&&) {
       const int ph = 540;
       const int px = 32;
       const int py = 120;
-      renderer.fillRoundedRect(px + 3, py + 3, pw, ph, 14, Color::Black);
-      renderer.fillRoundedRect(px, py, pw, ph, 14, Color::White);
-      renderer.drawRoundedRect(px, py, pw, ph, 2, 14, true);
+      drawZenixPanel(renderer, px, py, pw, ph);
       renderer.drawText(UI_12_FONT_ID, px + 20, py + 14, "Lịch sử tra từ", true, EpdFontFamily::BOLD);
       renderer.drawLine(px + 12, py + 52, px + pw - 12, py + 52, true);
       const auto hist = X4ProRuntime::loadDictHistory(12);
@@ -1007,8 +1067,13 @@ void HomeActivity::render(RenderLock&&) {
         const int th = 42;
         const int tx = 24;
         const int ty = pageHeight - 74 - th - 12;
-        renderer.fillRoundedRect(tx, ty, tw, th, 10, Color::Black);
-        renderer.drawRoundedRect(tx, ty, tw, th, 2, 10, false);
+        if (isHaloTheme()) {
+          x4halo::fillChamfer(renderer, tx, ty, tw, th, 10);
+          x4halo::frameChamfer(renderer, tx + 2, ty + 2, tw - 4, th - 4, 8, 1, false);
+        } else {
+          renderer.fillRoundedRect(tx, ty, tw, th, 10, Color::Black);
+          renderer.drawRoundedRect(tx, ty, tw, th, 2, 10, false);
+        }
         const std::string tShort = renderer.truncatedText(UI_10_FONT_ID, gZenixToast.c_str(), tw - 24);
         const int lw = renderer.getTextWidth(UI_10_FONT_ID, tShort.c_str());
         const int lh = zenixLineH(renderer, UI_10_FONT_ID);
@@ -1030,7 +1095,22 @@ void HomeActivity::render(RenderLock&&) {
       for (int i = 0; i < 3; ++i) addTarget(gZenixBookMenuX + 6, gZenixBookMenuY + 48 + i * 52 + 3, 284, 46);
     } else if (zenixMoreOpen && (zenixView == ZenixView::Dashboard || zenixView == ZenixView::Vocab)) {
       gZenixTargetMode = 1;
-      for (int i = 0; i < 10; ++i) addTarget(pageWidth - 350 + 6, pageHeight - 66 - 546 + 12 + i * 52 + 1, 324, 50);
+      for (int i = 0; i < 11; ++i) addTarget(pageWidth - 350 + 6, pageHeight - 66 - 598 + 12 + i * 52 + 1, 324, 50);
+    } else if (gZenixRecentPopup && zenixView == ZenixView::Dashboard) {
+      gZenixTargetMode = 3;
+      const HaloPopupLayout p = haloPopupLayout(pageWidth, pageHeight);
+      addTarget(p.x + 12, p.tabY, p.tabW, 36);
+      addTarget(p.x + 20 + p.tabW, p.tabY, p.tabW, 36);
+      addTarget(p.x + p.w - 124, p.tabY, 112, 36);
+      const size_t count = zenixFavTab ? buildZenixFavShelf().size() : recentBooks.size();
+      for (size_t i = 0; i < count && i < 4; ++i) addTarget(p.coverX(i) - 2, p.coverY - 2, 108, 160);
+      if (X4ProRuntime::state().homeSuggest) {
+        addTarget(p.x + p.w - 134, p.sugHdrY - 4, 122, 30);
+        for (int i = 0; i < 2; ++i) {
+          if (!gZenixPickPath[i].empty()) addTarget(p.sugX(i), p.sugY, p.sugW, 150);
+        }
+      }
+      addTarget(p.x + 12, p.closeY, p.w - 24, 44);
     } else if (zenixView == ZenixView::Dashboard && !gZenixDictHistOpen && isHaloTheme()) {
       gZenixTargetMode = 0;
       if (hasContinueReading && !recentBooks.empty()) addTarget(14, kHaloCardY, pageWidth - 28, kHaloCardH);
@@ -1089,7 +1169,7 @@ void HomeActivity::render(RenderLock&&) {
       recentsLoading = true;
       loadRecentCovers(196);
     }
-    if (zenixView == ZenixView::Dashboard && !clockTick && !zenixMoreOpen && !isHaloTheme()) {
+    if (zenixView == ZenixView::Dashboard && !clockTick && !zenixMoreOpen && (!isHaloTheme() || gZenixRecentPopup)) {
       // The hero and "NÊN ĐỌC" covers need thumbnails of their own size (frame height minus the
       // 1px border). Suggested books may never have been opened, so they have none at all yet.
       bool generated = false;
@@ -1103,7 +1183,7 @@ void HomeActivity::render(RenderLock&&) {
         RecentBook wide = book;
         loadGridCover(wide, fitH, generated, popupRect);
       };
-      if (hasContinueReading && !recentBooks.empty()) {
+      if (!isHaloTheme() && hasContinueReading && !recentBooks.empty()) {
         // Work on a copy: if this size fails, the card keeps the 196px cover as a fallback
         RecentBook hero = recentBooks[0];
         if (isDashTheme()) {
@@ -1131,7 +1211,7 @@ void HomeActivity::render(RenderLock&&) {
         RecentBook book;
         book.path = pick.path;
         book.coverBmpPath = pick.coverBmpPath;
-        makeCover(book, 100, 150);
+        makeCover(book, gZenixRecentPopup ? 90 : 100, gZenixRecentPopup ? 134 : 150);
         if (!book.coverBmpPath.empty() && pick.coverBmpPath != book.coverBmpPath) {
           pick.coverBmpPath = book.coverBmpPath;
           needsRedraw = true;
@@ -2036,6 +2116,17 @@ void HomeActivity::renderHaloHome() {
   x4halo::fillChamfer(renderer, 14, kHaloHeaderH + 66, dateW, 26, 6);
   drawZenixPillText(renderer, SMALL_FONT_ID, 14, kHaloHeaderH + 66, dateW, 26, date, false, EpdFontFamily::BOLD);
 
+  // Running Pomodoro, top right of the artwork
+  const std::string pomo = X4ProRuntime::pomodoroValueLabel();
+  if (st.pomoRunning && st.pomoMinutes > 0) {
+    const std::string label = (st.pomoInBreak ? std::string("Nghỉ ") : std::string("Tập trung ")) +
+                              std::to_string((std::max<long>(0, st.pomoRemainSec) + 59) / 60) + " phút";
+    const int pomoW = renderer.getTextWidth(SMALL_FONT_ID, label.c_str(), EpdFontFamily::BOLD) + 24;
+    x4halo::fillChamfer(renderer, w - 14 - pomoW, kHaloHeaderH + 12, pomoW, 30, 7);
+    drawZenixPillText(renderer, SMALL_FONT_ID, w - 14 - pomoW, kHaloHeaderH + 12, pomoW, 30, label.c_str(), false,
+                      EpdFontFamily::BOLD);
+  }
+
   // 4) Mission card: the book being read
   const int cardX = 14, cardW = w - 28;
   x4halo::fillChamfer(renderer, cardX, kHaloCardY, cardW, kHaloCardH, 14, false);
@@ -2085,11 +2176,19 @@ void HomeActivity::renderHaloHome() {
                      static_cast<int>(std::min<uint32_t>(10, st.todayMinutes * 10 / goal)));
 
   // 6) Menu
-  static const char* kLabels[5] = {"Đọc tiếp", "Thư viện", "Từ vựng", "Thống kê", "Thêm"};
+  static const char* kLabels[5] = {"Gần đây", "Thư viện", "Từ vựng", "Thống kê", "Thêm"};
   renderer.fillRect(0, kHaloMenuY - 2, w, 2, true);
   for (int i = 0; i < 5; ++i) {
     const int ry = kHaloMenuY + i * kHaloRowH;
-    x4halo::drawIcon(renderer, i, 20, ry + (kHaloRowH - 32) / 2);
+    if (i == 0) {
+      // Clock in a chamfered plate, matching the HUD icons
+      const int iy = ry + (kHaloRowH - 32) / 2;
+      x4halo::frameChamfer(renderer, 21, iy + 1, 30, 30, 9, 3);
+      renderer.fillRect(35, iy + 8, 3, 10, true);
+      renderer.fillRect(35, iy + 15, 9, 3, true);
+    } else {
+      x4halo::drawIcon(renderer, i, 20, ry + (kHaloRowH - 32) / 2);
+    }
     renderer.drawText(UI_12_FONT_ID, 68, ry + (kHaloRowH - zenixLineH(renderer, UI_12_FONT_ID)) / 2, kLabels[i], true,
                       EpdFontFamily::BOLD);
     drawHaloChevron(renderer, w - 26, ry + kHaloRowH / 2, 6, true);
@@ -2408,307 +2507,14 @@ void HomeActivity::renderZenixDashboard() {
   const int moreTw = renderer.getTextWidth(SMALL_FONT_ID, moreLbl);
   renderer.drawText(SMALL_FONT_ID, w - 16 - moreTw, sugHdrY + 2, moreLbl, true);
 
-  struct ZenixSugCand {
-    std::string path;
-    std::string title;
-    std::string author;
-    std::string genre;
-    std::string coverBmpPath;
-  };
-  ZenixSugCand pickedBooks[2];
-  bool pickedOk[2] = {false, false};
-
-  if (!recentBooks.empty()) {
-    uint32_t curDayKey = 0u;
-    {
-      const time_t nowT = X4ProRuntime::wallClockNow();
-      if (nowT > 1700000000) {
-        struct tm* lt = localtime(&nowT);
-        if (lt) curDayKey = static_cast<uint32_t>((lt->tm_year + 1900) * 10000 + (lt->tm_mon + 1) * 100 + lt->tm_mday);
-      } else {
-        curDayKey = 1337u;
-      }
-    }
-    const bool usePickCache = !gZenixPickCacheDirty && gZenixPickCacheCurPath == recentBooks[0].path &&
-                              gZenixPickCacheDayKey == curDayKey && gZenixPickCacheSalt == gZenixPickSalt;
-    if (usePickCache) {
-      for (int i = 0; i < 2; ++i) {
-        pickedOk[i] = gZenixPickCache[i].ok;
-        if (pickedOk[i]) {
-          pickedBooks[i] = {gZenixPickCache[i].path, gZenixPickCache[i].title, gZenixPickCache[i].author,
-                            gZenixPickCache[i].genre, gZenixPickCache[i].coverBmpPath};
-        }
-      }
-    } else {
-      // Load /.crosspoint/genres.tsv (cached EPUB <dc:subject> tags from Library "Thể loại" tab)
-      auto loadGenreTagsMap = []() -> std::unordered_map<std::string, std::string> {
-        std::unordered_map<std::string, std::string> map;
-        HalFile gf;
-        if (!Storage.openFileForRead("HOM", "/.crosspoint/genres.tsv", gf)) return map;
-        std::string line;
-        char chunk[256];
-        while (gf.available()) {
-          const int n = gf.read(chunk, sizeof(chunk));
-          if (n <= 0) break;
-          for (int i = 0; i < n; ++i) {
-            const char ch = chunk[i];
-            if (ch == '\r') continue;
-            if (ch == '\n') {
-              const size_t tab = line.find('\t');
-              if (tab != std::string::npos && tab > 0) map[line.substr(0, tab)] = line.substr(tab + 1);
-              line.clear();
-            } else if (line.size() < 512) {
-              line.push_back(ch);
-            }
-          }
-        }
-        if (!line.empty()) {
-          const size_t tab = line.find('\t');
-          if (tab != std::string::npos && tab > 0) map[line.substr(0, tab)] = line.substr(tab + 1);
-        }
-        gf.close();
-        return map;
-      };
-      auto splitTags = [](const std::string& joined) -> std::vector<std::string> {
-        std::vector<std::string> out;
-        if (joined.empty()) return out;
-        size_t start = 0;
-        while (start <= joined.size()) {
-          const size_t sep = joined.find('|', start);
-          const std::string part =
-              (sep == std::string::npos) ? joined.substr(start) : joined.substr(start, sep - start);
-          if (!part.empty()) out.push_back(part);
-          if (sep == std::string::npos) break;
-          start = sep + 1;
-        }
-        return out;
-      };
-      auto sharesAnyTag = [&](const std::vector<std::string>& a, const std::string& joinedB) -> bool {
-        if (a.empty() || joinedB.empty()) return false;
-        const auto b = splitTags(joinedB);
-        for (const auto& ta : a) {
-          for (const auto& tb : b) {
-            if (ta == tb) return true;
-          }
-        }
-        return false;
-      };
-      auto genreFolder = [](const std::string& p) -> std::string {
-        const size_t lastSlash = p.rfind('/');
-        if (lastSlash == std::string::npos || lastSlash == 0) return "";
-        const std::string dir = p.substr(0, lastSlash);
-        if (dir == "/Books" || dir == "/books" || dir == "/Sach" || dir == "/sach" || dir == "/Ebooks" ||
-            dir == "/ebooks") {
-          return "";
-        }
-        return dir;
-      };
-      auto isHiddenSysTxt = [](const std::string& path) -> bool {
-        const size_t slash = path.find_last_of('/');
-        std::string name = (slash == std::string::npos) ? path : path.substr(slash + 1);
-        for (char& c : name) {
-          if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-        }
-        return name == "notice.txt" || name == "crash_report.txt" || name == "my clippings.txt" ||
-               name == "license.txt" || name == "readme.txt";
-      };
-
-      // Build candidate pool from full LibraryIndex (fallback to recentBooks if index unavailable)
-      std::vector<ZenixSugCand> cands;
-      std::unordered_set<std::string> shelfPaths;
-      for (size_t i = 0; i < std::min<size_t>(4, recentBooks.size()); ++i) shelfPaths.insert(recentBooks[i].path);
-
-      library::LibraryIndexFile libIdx;
-      if (libIdx.open(library::libraryIndexPath())) {
-        const uint16_t total = libIdx.bookCount();
-        cands.reserve(std::min<size_t>(total, 256));
-        std::string path, title, author;
-        for (uint16_t r = 0; r < total; ++r) {
-          const uint16_t ord = libIdx.ordinalForRow(library::SortOrder::TitleAsc, r);
-          if (ord == 0xFFFF) continue;
-          library::ClixRecord rec{};
-          if (!libIdx.readRecord(ord, rec)) continue;
-          if (!libIdx.readPath(rec, path) || path.empty() || isHiddenSysTxt(path)) continue;
-          if (shelfPaths.count(path) > 0) continue;
-          if (X4ProRuntime::isBookFinished(path)) continue;
-          if (!libIdx.readTitle(rec, title) || title.empty()) libIdx.readName(rec, title);
-          if (!libIdx.readAuthor(rec, author)) author.clear();
-          cands.push_back({path, title, author, "", ""});
-        }
-        libIdx.close();
-      }
-      if (cands.empty()) {
-        const size_t startIdx = (recentBooks.size() > 4) ? 4 : 1;
-        for (size_t i = startIdx; i < recentBooks.size(); ++i) {
-          if (X4ProRuntime::isBookFinished(recentBooks[i].path)) continue;
-          cands.push_back(
-              {recentBooks[i].path, recentBooks[i].title, recentBooks[i].author, "", recentBooks[i].coverBmpPath});
-        }
-      }
-      if (cands.empty() && recentBooks.size() > 1) {
-        for (size_t i = 1; i < recentBooks.size(); ++i) {
-          cands.push_back(
-              {recentBooks[i].path, recentBooks[i].title, recentBooks[i].author, "", recentBooks[i].coverBmpPath});
-        }
-      }
-
-      if (!cands.empty()) {
-        // Deterministic daily seed mixed with gZenixPickSalt; if RTC isn't synced, mix millis() so it never freezes on
-        // 20260101
-        uint32_t seed = 2166136261u;
-        const time_t nowT = X4ProRuntime::wallClockNow();
-        uint32_t dayKey = 0u;
-        if (nowT > 1700000000) {
-          struct tm* lt = localtime(&nowT);
-          if (lt) dayKey = static_cast<uint32_t>((lt->tm_year + 1900) * 10000 + (lt->tm_mon + 1) * 100 + lt->tm_mday);
-        } else {
-          dayKey = static_cast<uint32_t>(millis() / 60000u) + 1337u;
-        }
-        seed ^= dayKey;
-        seed *= 16777619u;
-        seed ^= (gZenixPickSalt * 2654435761u);
-        seed *= 16777619u;
-        for (char c : recentBooks[0].path) {
-          seed ^= static_cast<uint8_t>(c);
-          seed *= 16777619u;
-        }
-        auto nextRand = [&]() -> uint32_t {
-          seed = seed * 1664525u + 1013904223u;
-          return seed;
-        };
-        auto shuffleVec = [&](std::vector<int>& v) {
-          for (size_t i = v.size(); i > 1; --i) {
-            const size_t j = nextRand() % i;
-            std::swap(v[i - 1], v[j]);
-          }
-        };
-
-        const auto genreMap = loadGenreTagsMap();
-        auto curGenreIt = genreMap.find(recentBooks[0].path);
-        const std::vector<std::string> curTags =
-            (curGenreIt != genreMap.end()) ? splitTags(curGenreIt->second) : std::vector<std::string>{};
-        const std::string& curAuthor = recentBooks[0].author;
-        const std::string curFolder = genreFolder(recentBooks[0].path);
-
-        std::vector<int> aPool, gPool, anyPool;
-        for (size_t i = 0; i < cands.size(); ++i) {
-          const int idx = static_cast<int>(i);
-          anyPool.push_back(idx);
-          if (!curAuthor.empty() && cands[i].author == curAuthor) {
-            aPool.push_back(idx);
-          }
-          auto it = genreMap.find(cands[i].path);
-          if (!curTags.empty() && it != genreMap.end() && sharesAnyTag(curTags, it->second)) {
-            gPool.push_back(idx);
-          } else if (curTags.empty() && !curFolder.empty() && genreFolder(cands[i].path) == curFolder) {
-            gPool.push_back(idx);
-          }
-        }
-        shuffleVec(aPool);
-        shuffleVec(gPool);
-        shuffleVec(anyPool);
-
-        auto pickFirst = [&](const std::vector<int>& pool, int avoidIdx) -> int {
-          for (int idx : pool) {
-            if (idx != avoidIdx) return idx;
-          }
-          return -1;
-        };
-
-        // User rule: Slot 1 = same genre (fallback same author -> random);
-        //            Slot 2 = same author (fallback same genre -> random), never duplicating Slot 1.
-        int pIdx[2] = {-1, -1};
-        if (!gPool.empty()) {
-          pIdx[0] = gPool[0];
-        } else if (!aPool.empty()) {
-          pIdx[0] = aPool[0];
-        } else if (!anyPool.empty()) {
-          pIdx[0] = anyPool[0];
-        }
-
-        if (pIdx[0] >= 0) {
-          const int cA = pickFirst(aPool, pIdx[0]);
-          if (cA >= 0) {
-            pIdx[1] = cA;
-          } else {
-            const int cG = pickFirst(gPool, pIdx[0]);
-            if (cG >= 0) {
-              pIdx[1] = cG;
-            } else {
-              const int cAny = pickFirst(anyPool, pIdx[0]);
-              if (cAny >= 0) {
-                pIdx[1] = cAny;
-              }
-            }
-          }
-        }
-
-        for (int i = 0; i < 2; ++i) {
-          if (pIdx[i] < 0) continue;
-          pickedBooks[i] = cands[static_cast<size_t>(pIdx[i])];
-          pickedOk[i] = true;
-          {
-            auto git = genreMap.find(pickedBooks[i].path);
-            if (git != genreMap.end() && !git->second.empty()) {
-              std::string raw = git->second;
-              size_t cut = raw.find_first_of("|,;");
-              if (cut != std::string::npos) raw.resize(cut);
-              while (!raw.empty() && (raw.front() == ' ' || raw.front() == '\t')) raw.erase(raw.begin());
-              while (!raw.empty() && (raw.back() == ' ' || raw.back() == '\t')) raw.pop_back();
-              pickedBooks[i].genre = raw;
-            }
-          }
-          // Resolve cover BMP path only for the 2 chosen cards (fast, low RAM)
-          if (pickedBooks[i].coverBmpPath.empty()) {
-            for (const auto& rb : recentBooks) {
-              if (rb.path == pickedBooks[i].path && !rb.coverBmpPath.empty()) {
-                pickedBooks[i].coverBmpPath = rb.coverBmpPath;
-                break;
-              }
-            }
-          }
-          if (pickedBooks[i].coverBmpPath.empty()) {
-            if (FsHelpers::hasReflowableBookExtension(pickedBooks[i].path)) {
-              auto epub = makeUniqueNoThrow<Epub>(pickedBooks[i].path, "/.crosspoint");
-              if (epub) pickedBooks[i].coverBmpPath = epub->getThumbBmpPath();
-            } else if (FsHelpers::hasXtcExtension(pickedBooks[i].path)) {
-              auto xtc = makeUniqueNoThrow<Xtc>(pickedBooks[i].path, "/.crosspoint");
-              if (xtc) pickedBooks[i].coverBmpPath = xtc->getThumbBmpPath();
-            }
-          }
-        }
-      }
-      for (int i = 0; i < 2; ++i) {
-        gZenixPickCache[i].ok = pickedOk[i];
-        if (pickedOk[i]) {
-          gZenixPickCache[i].path = pickedBooks[i].path;
-          gZenixPickCache[i].title = pickedBooks[i].title;
-          gZenixPickCache[i].author = pickedBooks[i].author;
-          gZenixPickCache[i].genre = pickedBooks[i].genre;
-          gZenixPickCache[i].coverBmpPath = pickedBooks[i].coverBmpPath;
-        } else {
-          gZenixPickCache[i] = ZenixPickCacheItem{};
-        }
-      }
-      gZenixPickCacheCurPath = recentBooks[0].path;
-      gZenixPickCacheDayKey = curDayKey;
-      gZenixPickCacheSalt = gZenixPickSalt;
-      gZenixPickCacheDirty = false;
-    }
-  }
+  refreshZenixPicks();
+  const auto& pickedBooks = gZenixPickCache;
+  const bool pickedOk[2] = {!recentBooks.empty() && gZenixPickCache[0].ok,
+                            !recentBooks.empty() && gZenixPickCache[1].ok};
 
   const int sugY = sugHdrY + lh12 + 2;
   const int sugW = (w - 44) / 2, sugH = 160;
   const int lh10 = zenixLineH(renderer, UI_10_FONT_ID);
-  for (int i = 0; i < 2; ++i) {
-    if (pickedOk[i]) {
-      gZenixPickPath[i] = pickedBooks[i].path;
-      gZenixPickTitle[i] = pickedBooks[i].title;
-    } else {
-      gZenixPickPath[i].clear();
-      gZenixPickTitle[i].clear();
-    }
-  }
   // Open editorial layout: subtle top hairline + center divider (zero heavy boxes competing with Hero card)
   renderer.drawLine(16, sugY - 2, w - 16, sugY - 2, true);
   renderer.drawLine(w / 2, sugY + 10, w / 2, sugY + sugH - 8, true);
@@ -3100,8 +2906,8 @@ void HomeActivity::renderZenixStats() {
   uint32_t total7 = 0;
   for (int i = 0; i < 7; ++i) total7 += st.weekMinutes[i];
   const uint32_t avg7 = total7 / 7;
-  const uint32_t monthMins = std::max(st.monthMinutes, total7);
-  const uint32_t yearMins = std::max(st.yearMinutes, monthMins);
+  const uint32_t monthMins = st.monthMinutes;
+  const uint32_t yearMins = st.yearMinutes;
 
   const char* titles[6] = {"Chuỗi hiện tại", "Kỷ lục", "Tổng 7 ngày", "TB mỗi ngày", "Tháng này", "Năm nay"};
   char vals[6][32];
@@ -3737,11 +3543,381 @@ void HomeActivity::renderZenixRecentFav() {
   }
 }
 
+void HomeActivity::refreshZenixPicks() {
+  struct ZenixSugCand {
+    std::string path;
+    std::string title;
+    std::string author;
+    std::string genre;
+    std::string coverBmpPath;
+  };
+  ZenixSugCand pickedBooks[2];
+  bool pickedOk[2] = {false, false};
+
+  if (!recentBooks.empty()) {
+    uint32_t curDayKey = 0u;
+    {
+      const time_t nowT = X4ProRuntime::wallClockNow();
+      if (nowT > 1700000000) {
+        struct tm* lt = localtime(&nowT);
+        if (lt) curDayKey = static_cast<uint32_t>((lt->tm_year + 1900) * 10000 + (lt->tm_mon + 1) * 100 + lt->tm_mday);
+      } else {
+        curDayKey = 1337u;
+      }
+    }
+    const bool usePickCache = !gZenixPickCacheDirty && gZenixPickCacheCurPath == recentBooks[0].path &&
+                              gZenixPickCacheDayKey == curDayKey && gZenixPickCacheSalt == gZenixPickSalt;
+    if (usePickCache) {
+      for (int i = 0; i < 2; ++i) {
+        pickedOk[i] = gZenixPickCache[i].ok;
+        if (pickedOk[i]) {
+          pickedBooks[i] = {gZenixPickCache[i].path, gZenixPickCache[i].title, gZenixPickCache[i].author,
+                            gZenixPickCache[i].genre, gZenixPickCache[i].coverBmpPath};
+        }
+      }
+    } else {
+      // Load /.crosspoint/genres.tsv (cached EPUB <dc:subject> tags from Library "Thể loại" tab)
+      auto loadGenreTagsMap = []() -> std::unordered_map<std::string, std::string> {
+        std::unordered_map<std::string, std::string> map;
+        HalFile gf;
+        if (!Storage.openFileForRead("HOM", "/.crosspoint/genres.tsv", gf)) return map;
+        std::string line;
+        char chunk[256];
+        while (gf.available()) {
+          const int n = gf.read(chunk, sizeof(chunk));
+          if (n <= 0) break;
+          for (int i = 0; i < n; ++i) {
+            const char ch = chunk[i];
+            if (ch == '\r') continue;
+            if (ch == '\n') {
+              const size_t tab = line.find('\t');
+              if (tab != std::string::npos && tab > 0) map[line.substr(0, tab)] = line.substr(tab + 1);
+              line.clear();
+            } else if (line.size() < 512) {
+              line.push_back(ch);
+            }
+          }
+        }
+        if (!line.empty()) {
+          const size_t tab = line.find('\t');
+          if (tab != std::string::npos && tab > 0) map[line.substr(0, tab)] = line.substr(tab + 1);
+        }
+        gf.close();
+        return map;
+      };
+      auto splitTags = [](const std::string& joined) -> std::vector<std::string> {
+        std::vector<std::string> out;
+        if (joined.empty()) return out;
+        size_t start = 0;
+        while (start <= joined.size()) {
+          const size_t sep = joined.find('|', start);
+          const std::string part =
+              (sep == std::string::npos) ? joined.substr(start) : joined.substr(start, sep - start);
+          if (!part.empty()) out.push_back(part);
+          if (sep == std::string::npos) break;
+          start = sep + 1;
+        }
+        return out;
+      };
+      auto sharesAnyTag = [&](const std::vector<std::string>& a, const std::string& joinedB) -> bool {
+        if (a.empty() || joinedB.empty()) return false;
+        const auto b = splitTags(joinedB);
+        for (const auto& ta : a) {
+          for (const auto& tb : b) {
+            if (ta == tb) return true;
+          }
+        }
+        return false;
+      };
+      auto genreFolder = [](const std::string& p) -> std::string {
+        const size_t lastSlash = p.rfind('/');
+        if (lastSlash == std::string::npos || lastSlash == 0) return "";
+        const std::string dir = p.substr(0, lastSlash);
+        if (dir == "/Books" || dir == "/books" || dir == "/Sach" || dir == "/sach" || dir == "/Ebooks" ||
+            dir == "/ebooks") {
+          return "";
+        }
+        return dir;
+      };
+      auto isHiddenSysTxt = [](const std::string& path) -> bool {
+        const size_t slash = path.find_last_of('/');
+        std::string name = (slash == std::string::npos) ? path : path.substr(slash + 1);
+        for (char& c : name) {
+          if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        return name == "notice.txt" || name == "crash_report.txt" || name == "my clippings.txt" ||
+               name == "license.txt" || name == "readme.txt";
+      };
+
+      // Build candidate pool from full LibraryIndex (fallback to recentBooks if index unavailable)
+      std::vector<ZenixSugCand> cands;
+      std::unordered_set<std::string> shelfPaths;
+      for (size_t i = 0; i < std::min<size_t>(4, recentBooks.size()); ++i) shelfPaths.insert(recentBooks[i].path);
+
+      library::LibraryIndexFile libIdx;
+      if (libIdx.open(library::libraryIndexPath())) {
+        const uint16_t total = libIdx.bookCount();
+        cands.reserve(std::min<size_t>(total, 256));
+        std::string path, title, author;
+        for (uint16_t r = 0; r < total; ++r) {
+          const uint16_t ord = libIdx.ordinalForRow(library::SortOrder::TitleAsc, r);
+          if (ord == 0xFFFF) continue;
+          library::ClixRecord rec{};
+          if (!libIdx.readRecord(ord, rec)) continue;
+          if (!libIdx.readPath(rec, path) || path.empty() || isHiddenSysTxt(path)) continue;
+          if (shelfPaths.count(path) > 0) continue;
+          if (X4ProRuntime::isBookFinished(path)) continue;
+          if (!libIdx.readTitle(rec, title) || title.empty()) libIdx.readName(rec, title);
+          if (!libIdx.readAuthor(rec, author)) author.clear();
+          cands.push_back({path, title, author, "", ""});
+        }
+        libIdx.close();
+      }
+      if (cands.empty()) {
+        const size_t startIdx = (recentBooks.size() > 4) ? 4 : 1;
+        for (size_t i = startIdx; i < recentBooks.size(); ++i) {
+          if (X4ProRuntime::isBookFinished(recentBooks[i].path)) continue;
+          cands.push_back(
+              {recentBooks[i].path, recentBooks[i].title, recentBooks[i].author, "", recentBooks[i].coverBmpPath});
+        }
+      }
+      if (cands.empty() && recentBooks.size() > 1) {
+        for (size_t i = 1; i < recentBooks.size(); ++i) {
+          cands.push_back(
+              {recentBooks[i].path, recentBooks[i].title, recentBooks[i].author, "", recentBooks[i].coverBmpPath});
+        }
+      }
+
+      if (!cands.empty()) {
+        // Deterministic daily seed mixed with gZenixPickSalt; if RTC isn't synced, mix millis() so it never freezes on
+        // 20260101
+        uint32_t seed = 2166136261u;
+        const time_t nowT = X4ProRuntime::wallClockNow();
+        uint32_t dayKey = 0u;
+        if (nowT > 1700000000) {
+          struct tm* lt = localtime(&nowT);
+          if (lt) dayKey = static_cast<uint32_t>((lt->tm_year + 1900) * 10000 + (lt->tm_mon + 1) * 100 + lt->tm_mday);
+        } else {
+          dayKey = static_cast<uint32_t>(millis() / 60000u) + 1337u;
+        }
+        seed ^= dayKey;
+        seed *= 16777619u;
+        seed ^= (gZenixPickSalt * 2654435761u);
+        seed *= 16777619u;
+        for (char c : recentBooks[0].path) {
+          seed ^= static_cast<uint8_t>(c);
+          seed *= 16777619u;
+        }
+        auto nextRand = [&]() -> uint32_t {
+          seed = seed * 1664525u + 1013904223u;
+          return seed;
+        };
+        auto shuffleVec = [&](std::vector<int>& v) {
+          for (size_t i = v.size(); i > 1; --i) {
+            const size_t j = nextRand() % i;
+            std::swap(v[i - 1], v[j]);
+          }
+        };
+
+        const auto genreMap = loadGenreTagsMap();
+        auto curGenreIt = genreMap.find(recentBooks[0].path);
+        const std::vector<std::string> curTags =
+            (curGenreIt != genreMap.end()) ? splitTags(curGenreIt->second) : std::vector<std::string>{};
+        const std::string& curAuthor = recentBooks[0].author;
+        const std::string curFolder = genreFolder(recentBooks[0].path);
+
+        std::vector<int> aPool, gPool, anyPool;
+        for (size_t i = 0; i < cands.size(); ++i) {
+          const int idx = static_cast<int>(i);
+          anyPool.push_back(idx);
+          if (!curAuthor.empty() && cands[i].author == curAuthor) {
+            aPool.push_back(idx);
+          }
+          auto it = genreMap.find(cands[i].path);
+          if (!curTags.empty() && it != genreMap.end() && sharesAnyTag(curTags, it->second)) {
+            gPool.push_back(idx);
+          } else if (curTags.empty() && !curFolder.empty() && genreFolder(cands[i].path) == curFolder) {
+            gPool.push_back(idx);
+          }
+        }
+        shuffleVec(aPool);
+        shuffleVec(gPool);
+        shuffleVec(anyPool);
+
+        auto pickFirst = [&](const std::vector<int>& pool, int avoidIdx) -> int {
+          for (int idx : pool) {
+            if (idx != avoidIdx) return idx;
+          }
+          return -1;
+        };
+
+        // User rule: Slot 1 = same genre (fallback same author -> random);
+        //            Slot 2 = same author (fallback same genre -> random), never duplicating Slot 1.
+        int pIdx[2] = {-1, -1};
+        if (!gPool.empty()) {
+          pIdx[0] = gPool[0];
+        } else if (!aPool.empty()) {
+          pIdx[0] = aPool[0];
+        } else if (!anyPool.empty()) {
+          pIdx[0] = anyPool[0];
+        }
+
+        if (pIdx[0] >= 0) {
+          const int cA = pickFirst(aPool, pIdx[0]);
+          if (cA >= 0) {
+            pIdx[1] = cA;
+          } else {
+            const int cG = pickFirst(gPool, pIdx[0]);
+            if (cG >= 0) {
+              pIdx[1] = cG;
+            } else {
+              const int cAny = pickFirst(anyPool, pIdx[0]);
+              if (cAny >= 0) {
+                pIdx[1] = cAny;
+              }
+            }
+          }
+        }
+
+        for (int i = 0; i < 2; ++i) {
+          if (pIdx[i] < 0) continue;
+          pickedBooks[i] = cands[static_cast<size_t>(pIdx[i])];
+          pickedOk[i] = true;
+          {
+            auto git = genreMap.find(pickedBooks[i].path);
+            if (git != genreMap.end() && !git->second.empty()) {
+              std::string raw = git->second;
+              size_t cut = raw.find_first_of("|,;");
+              if (cut != std::string::npos) raw.resize(cut);
+              while (!raw.empty() && (raw.front() == ' ' || raw.front() == '\t')) raw.erase(raw.begin());
+              while (!raw.empty() && (raw.back() == ' ' || raw.back() == '\t')) raw.pop_back();
+              pickedBooks[i].genre = raw;
+            }
+          }
+          // Resolve cover BMP path only for the 2 chosen cards (fast, low RAM)
+          if (pickedBooks[i].coverBmpPath.empty()) {
+            for (const auto& rb : recentBooks) {
+              if (rb.path == pickedBooks[i].path && !rb.coverBmpPath.empty()) {
+                pickedBooks[i].coverBmpPath = rb.coverBmpPath;
+                break;
+              }
+            }
+          }
+          if (pickedBooks[i].coverBmpPath.empty()) {
+            if (FsHelpers::hasReflowableBookExtension(pickedBooks[i].path)) {
+              auto epub = makeUniqueNoThrow<Epub>(pickedBooks[i].path, "/.crosspoint");
+              if (epub) pickedBooks[i].coverBmpPath = epub->getThumbBmpPath();
+            } else if (FsHelpers::hasXtcExtension(pickedBooks[i].path)) {
+              auto xtc = makeUniqueNoThrow<Xtc>(pickedBooks[i].path, "/.crosspoint");
+              if (xtc) pickedBooks[i].coverBmpPath = xtc->getThumbBmpPath();
+            }
+          }
+        }
+      }
+      for (int i = 0; i < 2; ++i) {
+        gZenixPickCache[i].ok = pickedOk[i];
+        if (pickedOk[i]) {
+          gZenixPickCache[i].path = pickedBooks[i].path;
+          gZenixPickCache[i].title = pickedBooks[i].title;
+          gZenixPickCache[i].author = pickedBooks[i].author;
+          gZenixPickCache[i].genre = pickedBooks[i].genre;
+          gZenixPickCache[i].coverBmpPath = pickedBooks[i].coverBmpPath;
+        } else {
+          gZenixPickCache[i] = ZenixPickCacheItem{};
+        }
+      }
+      gZenixPickCacheCurPath = recentBooks[0].path;
+      gZenixPickCacheDayKey = curDayKey;
+      gZenixPickCacheSalt = gZenixPickSalt;
+      gZenixPickCacheDirty = false;
+    }
+  }
+  for (int i = 0; i < 2; ++i) {
+    const bool ok = !recentBooks.empty() && gZenixPickCache[i].ok;
+    gZenixPickPath[i] = ok ? gZenixPickCache[i].path : std::string();
+    gZenixPickTitle[i] = ok ? gZenixPickCache[i].title : std::string();
+  }
+}
+
+void HomeActivity::openHaloRecentPopup() {
+  {
+    RenderLock lock;  // the render task reads these while drawing
+    for (int i = 0; i < 4; ++i) {
+      gZenixPopupProgress[i] =
+          static_cast<size_t>(i) < recentBooks.size() ? loadBookProgress(recentBooks[i].path) : -1;
+    }
+    zenixMoreOpen = false;
+    zenixFavTab = false;
+    gZenixRecentPopup = true;
+  }
+  requestUpdate();
+}
+
+void HomeActivity::renderHaloRecentPopup() {
+  const HaloPopupLayout p = haloPopupLayout(renderer.getScreenWidth(), renderer.getScreenHeight());
+  x4halo::fillChamfer(renderer, p.x + 4, p.y + 4, p.w, p.h, 18);
+  x4halo::fillChamfer(renderer, p.x, p.y, p.w, p.h, 18, false);
+  x4halo::frameChamfer(renderer, p.x, p.y, p.w, p.h, 18, 3);
+
+  // Tabs and "see all"
+  const char* tabs[2] = {"GẦN ĐÂY", "YÊU THÍCH"};
+  for (int i = 0; i < 2; ++i) {
+    const int tx = p.x + 12 + i * (p.tabW + 8);
+    const bool on = (i == 1) == zenixFavTab;
+    if (on) {
+      x4halo::fillChamfer(renderer, tx, p.tabY, p.tabW, 36, 8);
+    } else {
+      x4halo::frameChamfer(renderer, tx, p.tabY, p.tabW, 36, 8, 1);
+    }
+    drawZenixPillText(renderer, UI_10_FONT_ID, tx, p.tabY, p.tabW, 36, tabs[i], !on, EpdFontFamily::BOLD);
+  }
+  drawZenixPillText(renderer, SMALL_FONT_ID, p.x + p.w - 124, p.tabY, 112, 36, "Xem tất cả >", true,
+                    EpdFontFamily::BOLD);
+
+  // Shelf
+  const auto shelf = zenixFavTab ? buildZenixFavShelf() : recentBooks;
+  if (shelf.empty()) {
+    renderer.drawCenteredText(UI_10_FONT_ID, p.coverY + 66,
+                              zenixFavTab ? "Nhấn giữ sách để thêm yêu thích" : "Chưa có sách gần đây", true);
+  }
+  for (size_t i = 0; i < shelf.size() && i < 4; ++i) {
+    const int cx = p.coverX(i);
+    drawZenixBitmapCover(shelf[i].coverBmpPath, cx, p.coverY, 104, 156, shelf[i].title);
+    if (!zenixFavTab && gZenixPopupProgress[i] >= 0) {
+      const int pct = std::clamp(gZenixPopupProgress[i], 0, 100);
+      x4halo::segmentBar(renderer, cx, p.coverY + 164, 104, 10, 5, pct / 20);
+    }
+  }
+
+  if (X4ProRuntime::state().homeSuggest) {
+    refreshZenixPicks();
+    renderer.fillRect(p.x + 12, p.sugHdrY - 10, p.w - 24, 2, true);
+    renderer.drawText(UI_10_FONT_ID, p.x + 16, p.sugHdrY, "NÊN ĐỌC", true, EpdFontFamily::BOLD);
+    drawZenixPillText(renderer, SMALL_FONT_ID, p.x + p.w - 134, p.sugHdrY - 4, 122, 30, "Xem thêm >", true,
+                      EpdFontFamily::BOLD);
+    for (int i = 0; i < 2; ++i) {
+      const int cx = p.sugX(i);
+      x4halo::frameChamfer(renderer, cx, p.sugY, p.sugW, 150, 10, 1);
+      if (gZenixPickPath[i].empty()) {
+        renderer.drawText(SMALL_FONT_ID, cx + 10, p.sugY + 64, "Thêm sách để gợi ý", true);
+        continue;
+      }
+      const auto& b = gZenixPickCache[i];
+      drawZenixBitmapCover(b.coverBmpPath, cx + 8, p.sugY + 8, 90, 134, b.title);
+      int titleY = p.sugY + 12;
+      drawZenixWrappedLines(renderer, UI_10_FONT_ID, cx + 106, titleY, p.sugW - 114, b.title, 4, EpdFontFamily::BOLD);
+    }
+  }
+
+  x4halo::fillChamfer(renderer, p.x + 12, p.closeY, p.w - 24, 44, 10);
+  drawZenixPillText(renderer, UI_10_FONT_ID, p.x + 12, p.closeY, p.w - 24, 44, "ĐÓNG", false, EpdFontFamily::BOLD);
+}
+
 void HomeActivity::renderZenixMorePopup() {
   const int w = renderer.getScreenWidth();
   const int h = renderer.getScreenHeight();
   X4ProRuntime::loadConfigs();
-  const int pw = 336, ph = 546;
+  const int pw = 336, ph = 598;
   const int px = w - pw - 14, py = h - 66 - ph;
   const auto& st = X4ProRuntime::state();
   if (isHaloTheme()) {
@@ -3757,7 +3933,7 @@ void HomeActivity::renderZenixMorePopup() {
   const std::string pomoItem = std::string("Pomodoro: ") + X4ProRuntime::pomodoroValueLabel();
   const std::string quoteItem =
       std::string("Trích dẫn: ") + X4ProRuntime::quoteSourceModeLabel(X4ProRuntime::loadQuoteSourceMode());
-  const char* items[10] = {"Truyền tệp",
+  const char* items[11] = {"Truyền tệp",
                            "Lịch sử tra từ",
                            pomoItem.c_str(),
                            quoteItem.c_str(),
@@ -3766,11 +3942,12 @@ void HomeActivity::renderZenixMorePopup() {
                            "Cài đặt",
                            st.homeWeather ? "Thời tiết: Bật" : "Thời tiết: Tắt",
                            st.homeSuggest ? "Gợi ý Nên đọc: Bật" : "Gợi ý Nên đọc: Tắt",
-                           st.readerRecap ? "Nhắc chỗ đang đọc: Bật" : "Nhắc chỗ đang đọc: Tắt"};
+                           st.readerRecap ? "Nhắc chỗ đang đọc: Bật" : "Nhắc chỗ đang đọc: Tắt",
+                           "Gần đây"};
   const int rowH = 52;
   const int lh12 = zenixLineH(renderer, UI_12_FONT_ID);
   const int textOffY = (rowH - lh12) / 2;
-  for (int i = 0; i < 10; ++i) {
+  for (int i = 0; i < 11; ++i) {
     const int iy = py + 12 + i * rowH;
     if (i > 0) renderer.drawLine(px + 42, iy, px + pw - 16, iy, true);
 
@@ -3831,6 +4008,11 @@ void HomeActivity::renderZenixMorePopup() {
         renderer.drawRoundedRect(ix + 1, icy + 1, 12, 12, 1, 2, true);
         if (i == 7 ? st.homeWeather : (i == 8 ? st.homeSuggest : st.readerRecap))
           renderer.fillRect(ix + 4, icy + 4, 6, 6, true);
+        break;
+      case 10:  // Recent books clock
+        renderer.drawRoundedRect(ix + 1, icy + 1, 12, 12, 1, 6, true);
+        renderer.drawLine(ix + 7, icy + 4, ix + 7, icy + 7, true);
+        renderer.drawLine(ix + 7, icy + 7, ix + 10, icy + 7, true);
         break;
       default:
         break;
@@ -3908,10 +4090,48 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
     requestUpdate();
     return true;
   }
+  if (gZenixRecentPopup) {
+    const HaloPopupLayout p = haloPopupLayout(w, h);
+    const auto hit = [tx, ty](const int x, const int y, const int hw, const int hh) {
+      return tx >= x && tx < x + hw && ty >= y && ty < y + hh;
+    };
+    haptic_feedback::touchAction();
+    const int cover = haloPopupCoverAt(w, h, tx, ty);
+    if (!hit(p.x, p.y, p.w, p.h) || hit(p.x + 12, p.closeY, p.w - 24, 44)) {
+      gZenixRecentPopup = false;
+    } else if (hit(p.x + 12, p.tabY, p.tabW, 36)) {
+      zenixFavTab = false;
+    } else if (hit(p.x + 20 + p.tabW, p.tabY, p.tabW, 36)) {
+      zenixFavTab = true;
+    } else if (hit(p.x + p.w - 124, p.tabY, 112, 36)) {
+      gZenixRecentPopup = false;
+      zenixRecentFavOnly = zenixFavTab;
+      gZenixListPage = 0;
+      zenixView = ZenixView::RecentFav;
+    } else if (cover >= 0) {
+      const auto shelf = zenixFavTab ? buildZenixFavShelf() : recentBooks;
+      if (static_cast<size_t>(cover) < shelf.size()) {
+        onRecentBookSelected(shelf[cover].path);
+        return true;
+      }
+    } else if (X4ProRuntime::state().homeSuggest && hit(p.x + p.w - 134, p.sugHdrY - 4, 122, 30)) {
+      gZenixRecentPopup = false;
+      onLibraryOpen();
+      return true;
+    } else if (X4ProRuntime::state().homeSuggest && hit(p.x + 12, p.sugY, p.w - 24, 150)) {
+      const int col = tx < w / 2 ? 0 : 1;
+      if (!gZenixPickPath[col].empty()) {
+        onRecentBookSelected(gZenixPickPath[col]);
+        return true;
+      }
+    }
+    requestUpdate();
+    return true;
+  }
   if (zenixMoreOpen) {
-    const int pw = 336, ph = 546;
+    const int pw = 336, ph = 598;
     const int px = w - pw - 14, py = h - 66 - ph;
-    if (tx >= px && tx <= px + pw && ty >= py + 12 && ty < py + 12 + 10 * 52) {
+    if (tx >= px && tx <= px + pw && ty >= py + 12 && ty < py + 12 + 11 * 52) {
       const int row = (ty - (py + 12)) / 52;
       zenixMoreOpen = false;
       haptic_feedback::touchAction();
@@ -3968,6 +4188,9 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
           requestUpdate();
           return true;
         }
+        case 10:
+          openHaloRecentPopup();
+          return true;
         default:
           break;
       }
@@ -4005,8 +4228,11 @@ bool HomeActivity::handleZenixTouch(const int tx, const int ty) {
       return true;
     }
     haptic_feedback::touchAction();
-    if (row == 0 && hasBook) {
+    const bool onCard = ty >= kHaloCardY && ty < kHaloCardY + kHaloCardH;
+    if (onCard && hasBook) {
       onRecentBookSelected(recentBooks[0].path);
+    } else if (row == 0 && !onCard) {
+      openHaloRecentPopup();
     } else if (row <= 1) {
       onLibraryOpen();
     } else if (row == 2) {
@@ -4481,7 +4707,9 @@ bool HomeActivity::handleZenixButtons() {
   }
   const int mode = gZenixBookMenuOpen
                        ? 2
-                       : (zenixMoreOpen ? 1 : (zenixView == ZenixView::Dashboard && !gZenixDictHistOpen ? 0 : -1));
+                       : (zenixMoreOpen ? 1
+                          : gZenixRecentPopup ? 3
+                                              : (zenixView == ZenixView::Dashboard && !gZenixDictHistOpen ? 0 : -1));
   static int sFocusMode = -1;
   if (mode >= 0 && mode != sFocusMode) {
     sFocusMode = mode;
@@ -4530,6 +4758,11 @@ bool HomeActivity::handleZenixButtons() {
     }
     if (zenixMoreOpen) {
       zenixMoreOpen = false;
+      requestUpdate();
+      return true;
+    }
+    if (gZenixRecentPopup) {
+      gZenixRecentPopup = false;
       requestUpdate();
       return true;
     }

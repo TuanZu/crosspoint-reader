@@ -87,7 +87,8 @@ class ReaderActivity : public Activity {
   bool readerEndEmitted = false;  // one-shot guard for the reader.end emit
   void clearEndOfBookOptionsIfNeeded();
   void disableFastInitialRefresh();
-  void notePageTurn(bool forward, bool succeeded);
+  void notePageTurn(bool forward, bool succeeded, bool manual = true);
+  void recordManualPage();
   void flushReaderSession();
 
  public:

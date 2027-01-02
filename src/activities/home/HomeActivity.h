@@ -153,6 +153,9 @@ class HomeActivity final : public Activity {
   void renderZenixQuiz();
   void renderZenixBackup();
   void renderZenixMorePopup();
+  void openHaloRecentPopup();
+  void renderHaloRecentPopup();
+  void refreshZenixPicks();
   void renderZenixBottomBar() const;
   bool handleZenixTouch(int tx, int ty);
   bool handleZenixButtons();
