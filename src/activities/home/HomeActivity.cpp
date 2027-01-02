@@ -4267,8 +4267,8 @@ void HomeActivity::renderHaloRecentPopup() {
     // Slot number on the cover corner, like the Armory tiles
     char slotNo[4];
     snprintf(slotNo, sizeof(slotNo), "%02d", static_cast<int>(i) + 1);
-    x4halo::fillChamfer(renderer, cx, p.coverY, 32, 22, 5);
-    x4halo::drawText(renderer, cx + 7, p.coverY + 5, slotNo, false);
+    x4halo::fillChamfer(renderer, cx, p.coverY, x4halo::textWidth(slotNo) + 18, 22, 5);
+    x4halo::drawText(renderer, cx + 9, p.coverY + 5, slotNo, false);
     if (!zenixFavTab && gZenixPopupProgress[i] >= 0) {
       const int pct = std::clamp(gZenixPopupProgress[i], 0, 100);
       x4halo::segmentBar(renderer, cx, p.coverY + 164, 104, 10, 5, pct / 20);
